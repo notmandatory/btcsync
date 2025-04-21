@@ -1,0 +1,21 @@
+network = "regtest"
+currency = "USD"
+cost_basis = "FIFO"
+ap_label = "Accounts Payable"
+ar_label = "Accounts Receivable"
+realized_label = "Realized BTC gain/loss"
+unrealized_label = "Unrealized BTC gain/loss"
+onchain_fee_label = "BTC on-chain fee"
+exchange_fee_label = "BTC exchange fee"
+coindesk_apikey = "APIKEY"
+
+[bitcoind_rpc]
+url = "http://127.0.0.1:18443"
+basic_auth = ["testuser","testpassword"]
+cookie_auth = "/tmp/bitcoind/regtest/.cookie"
+
+[wallets.wallet1]
+descriptor = "wpkh(tpubD6NzVbkrYhZ4Wh5p3Gxkpo1gw8fvowYWGxhsQF1JHUv2cajsMbq7XDAzs9iet1fY7EUssqRuTLMPPmBGSUWGtQKN5o2QUZzKQtPjJT6a4Mx/<0;1>/*)"
+
+[wallets.wallet2]
+descriptor = "wpkh(tpubD6NzVbkrYhZ4X56spqEcd4K1jKa5rMvgU4EK1u63wrPpx7wnDpTdBDmmFjbsMoSkaJp85vTRvxxdY2APYdfhPQZHi6nNNXfCsrkyY2Ffs7h/<0;1>/*)"

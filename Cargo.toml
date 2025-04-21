@@ -1,0 +1,27 @@
+[package]
+name = "btcsync"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+bdk_wallet = { version = "1.2", features = ["rusqlite"]}
+clap = { version = "4", features = ["derive", "env"] }
+chrono = { version = "0.4", features = ["serde"] }
+env_logger = "0.11"
+log = "0.4"
+redb = "2"
+rust_decimal = "1"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0.140"
+thiserror = "2"
+toml = "0.8"
+ureq = { version = "3", features = ["json"]}
+
+# optional features
+bdk_bitcoind_rpc = { version = "0.18", optional = true }
+bdk_esplora = { version = "0.20", features = ["blocking"], optional = true }
+
+[features]
+default = ["rpc"]
+rpc = ["bdk_bitcoind_rpc"]
+esplora = ["bdk_esplora"]
