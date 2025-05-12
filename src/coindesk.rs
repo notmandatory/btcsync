@@ -1,7 +1,6 @@
 // Copyright (c) 2025 BTCSync Contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use crate::config::Config;
 use crate::db::Db;
 use crate::fiat::CurrencyCode;
 use chrono::{DateTime, TimeZone, Utc};
@@ -15,7 +14,7 @@ use std::ops::Sub;
 /// retrieved and stored in the database.
 pub fn get_day_open(
     db: &Db,
-    coindesk_apikey: String,
+    coindesk_apikey: &str,
     currency: CurrencyCode,
     date_time: DateTime<Utc>,
 ) -> Decimal {
@@ -27,17 +26,18 @@ pub fn get_day_open(
         dbg!(days);
         assert!(days <= 2000, "days must be less than 2000");
 
-        let uri = format!(
+        let url = format!(
             "https://data-api.coindesk.com/index/cc/v1/historical/days?market=cadli&limit={}&response_format=JSON&groups=OHLC&instrument=BTC-{:?}&to_ts={}",
             days,
             currency,
             Utc::now().timestamp()
         );
-        let send_result = ureq::get(uri)
+        //dbg!(&url);
+        let send_result = ureq::get(url)
             .header("content-type", "application/json")
             .header("authorization", format!("Apikey {}", coindesk_apikey))
             .call();
-
+        //dbg!(&send_result);
         let day_open_prices = send_result
             .unwrap()
             .body_mut()
@@ -49,7 +49,7 @@ pub fn get_day_open(
             .collect::<Vec<_>>();
 
         db.insert_day_open_prices(day_open_prices);
-        dbg!(date_time);
+        //dbg!(date_time);
         db.get_day_open(date_time)
             .expect("Get day open price was unsuccessful")
     }
@@ -103,7 +103,7 @@ mod test {
         let existing_data = db.get_all_day_open();
         dbg!(&existing_data);
         let date_in_past = Utc.with_ymd_and_hms(2024, 1, 1, 12, 30, 0).unwrap();
-        let open_price = get_day_open(&db, config.coindesk_apikey, config.currency, date_in_past);
+        let open_price = get_day_open(&db, config.coindesk_apikey(), config.fiat("wallet1").currency, date_in_past);
         dbg!(open_price);
     }
 }

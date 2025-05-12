@@ -1,7 +1,7 @@
 // Copyright (c) 2025 BTCSync Contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use crate::fiat::{CostBasisMethod, CurrencyCode};
+use crate::fiat::{CostBasisMethod, CurrencyCode, ExchangeRateSource};
 use bdk_wallet::bitcoin::Network;
 use bdk_wallet::descriptor::ExtendedDescriptor;
 use serde::Deserialize;
@@ -13,15 +13,103 @@ use std::path::Path;
 #[derive(Debug, Deserialize, PartialEq, Eq, Clone)]
 pub struct Config {
     /// Bitcoin network
-    pub network: Network,
-    /// Fiat currency for cost basis
-    pub currency: CurrencyCode,
-    /// Fiat cost basis method
-    pub cost_basis: CostBasisMethod,
+    network: Network,
+
+    /// Coindesk price quote API key
+    coindesk_apikey: String,
+
+    /// The bitcoind RPC config
+    #[cfg(feature = "rpc")]
+    bitcoind_rpc: BitcoindRpcConfig,
+
+    /// Default fiat config
+    default_fiat: Option<FiatConfig>,
+
+    /// Default account config
+    default_accounts: Option<AccountsConfig>,
+
+    /// Specific bitcoin wallet configs
+    wallets: HashMap<String, WalletConfig>,
+}
+
+impl Config {
+    pub fn load<P: AsRef<Path>>(config_file: P) -> Config {
+        // Read the file contents
+        let config_toml = fs::read_to_string(config_file).expect("Failed to read the config file");
+        // Deserialize the TOML data into the Config struct
+        toml::de::from_str(&config_toml).expect("Failed to parse config TOML")
+    }
+
+    pub fn network(&self) -> Network {
+        self.network
+    }
+
+    pub fn coindesk_apikey(&self) -> &str {
+        &self.coindesk_apikey
+    }
 
     #[cfg(feature = "rpc")]
-    pub bitcoind_rpc: BitcoindRpcConfig,
+    pub fn bitcoind_rpc(&self) -> &BitcoindRpcConfig {
+        &self.bitcoind_rpc
+    }
 
+    pub fn fiat(&self, wallet_name: &str) -> &FiatConfig {
+        let default_fiat = self.default_fiat.as_ref();
+        if let Some(wallet_config) = self.wallets.get(wallet_name) {
+            if let Some(fiat_config) = &wallet_config.fiat_config {
+                fiat_config
+            } else {
+                default_fiat.expect("No wallet or default fiat config")
+            }
+        } else {
+            default_fiat.expect("No wallet or default fiat config")
+        }
+    }
+
+    pub fn accounts(&self, wallet_name: &str) -> &AccountsConfig {
+        let default_accounts = self.default_accounts.as_ref();
+        if let Some(wallet_config) = self.wallets.get(wallet_name) {
+            if let Some(accounts_config) = &wallet_config.accounts_config {
+                accounts_config
+            } else {
+                default_accounts.expect("No wallet or default accounts config")
+            }
+        } else {
+            default_accounts.expect("No wallet or default accounts config")
+        }
+    }
+
+    pub fn wallets(&self) -> &HashMap<String, WalletConfig> {
+        &self.wallets
+    }
+}
+
+#[cfg(feature = "rpc")]
+/// The bitcoind RPC client config.
+#[derive(Debug, Deserialize, PartialOrd, Ord, PartialEq, Eq, Clone)]
+pub struct BitcoindRpcConfig {
+    /// Sets the bitcoind RPC server url.
+    pub url: String,
+    /// Sets the optional bitcoind RPC basic authentication.
+    pub basic_auth: Option<(String, String)>,
+    /// Sets the optional bitcoind RPC cookie authentication.
+    pub cookie_auth: Option<String>,
+}
+
+/// Fiat currency, exchange rate and cost basis method config.
+#[derive(Debug, Deserialize, PartialOrd, Ord, PartialEq, Eq, Clone)]
+pub struct FiatConfig {
+    /// Fiat currency for cost basis
+    pub currency: CurrencyCode,
+    /// Fiat exchange rate source for cost basis
+    pub exchange_rate_source: ExchangeRateSource,
+    /// Fiat cost basis method
+    pub cost_basis: CostBasisMethod,
+}
+
+/// Account labels config.
+#[derive(Debug, Deserialize, PartialOrd, Ord, PartialEq, Eq, Clone)]
+pub struct AccountsConfig {
     /// Default accounts payable label
     pub ap_label: String,
     /// Default accounts receivable label
@@ -34,57 +122,15 @@ pub struct Config {
     pub onchain_fee_label: String,
     /// Default bitcoin broker exchange fee label
     pub exchange_fee_label: String,
-    /// Coindesk price quote API key
-    pub coindesk_apikey: String,
-    /// The bitcoind RPC config
-
-    /// Specific bitcoin wallet configs
-    pub wallets: HashMap<String, WalletConfig>,
 }
 
-impl Config {
-    pub fn load<P: AsRef<Path>>(config_file: P) -> Config {
-        // Read the file contents
-        let config_toml = fs::read_to_string(config_file).expect("Failed to read the config file");
-        // Deserialize the TOML data into the Config struct
-        toml::de::from_str(&config_toml).expect("Failed to parse config TOML")
-    }
-}
-
-/// The bitcoind RPC client config.
-#[derive(Debug, Deserialize, PartialOrd, Ord, PartialEq, Eq, Clone)]
-pub struct BitcoindRpcConfig {
-    /// Sets the bitcoind RPC server url.
-    pub url: String,
-    /// Sets the optional bitcoind RPC basic authentication.
-    pub basic_auth: Option<(String, String)>,
-    /// Sets the optional bitcoind RPC cookie authentication.
-    pub cookie_auth: Option<String>,
-}
-
-/// A specific bitcoin wallet config, fiat currency and cost basis method and labels.
+/// Bitcoin wallet config, fiat currency and cost basis method and labels.
 #[derive(Debug, Deserialize, PartialOrd, Ord, PartialEq, Eq, Clone)]
 pub struct WalletConfig {
     /// Public key bitcoin wallet multi-path descriptor
     pub descriptor: ExtendedDescriptor,
-    /// Bitcoin network
-    pub network: Option<Network>,
-    /// Fiat currency for cost basis
-    pub currency: Option<CurrencyCode>,
-    /// Fiat cost basis method
-    pub cost_basis: Option<CostBasisMethod>,
-    /// Default accounts payable label
-    pub ap_label: Option<String>,
-    /// Default accounts receivable label
-    pub ar_label: Option<String>,
-    /// Default realized gain/loss label
-    pub realized_label: Option<String>,
-    /// Default unrealized gain/loss label
-    pub unrealized_label: Option<String>,
-    /// Default bitcoin on-chain fee label
-    pub onchain_fee_label: Option<String>,
-    /// Default bitcoin broker exchange fee label
-    pub exchange_fee_label: Option<String>,
+    pub fiat_config: Option<FiatConfig>,
+    pub accounts_config: Option<AccountsConfig>,
 }
 
 impl WalletConfig {
