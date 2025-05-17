@@ -36,6 +36,7 @@ impl CurrencyCode {
     }
 }
 
+/// Fiat exchange rate amount per 1 BTC.
 #[derive(Serialize, Deserialize, PartialOrd, Ord, PartialEq, Eq, Clone, Copy)]
 pub struct ExchangeRate {
     pub currency: CurrencyCode,
@@ -92,7 +93,7 @@ pub type BtcBuyId = u32;
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]
 pub struct BtcBuy {
     // Date and time of buy
-    pub datetime: DateTime<Utc>,
+    pub date_time: DateTime<Utc>,
     /// Original Amount of BTC bought
     pub bought_btc: Amount,
     /// Fiat currency per BTC, eg. 50_000.00 USD
@@ -105,13 +106,13 @@ pub struct BtcBuy {
 
 impl BtcBuy {
     pub fn new(
-        datetime: DateTime<Utc>,
+        date_time: DateTime<Utc>,
         bought_btc: Amount,
         exchange_rate: ExchangeRate,
         reference: String,
     ) -> BtcBuy {
         BtcBuy {
-            datetime,
+            date_time,
             bought_btc,
             exchange_rate,
             remaining_btc: bought_btc,
@@ -137,7 +138,7 @@ pub type BtcSellId = u32;
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]
 pub struct BtcSell {
     /// Date and time of sale
-    pub datetime: DateTime<Utc>,
+    pub date_time: DateTime<Utc>,
     /// Amount of BTC sold
     pub sold_btc: Amount,
     /// Fiat currency per BTC, eg. 50_000.00 USD
@@ -150,14 +151,14 @@ pub struct BtcSell {
 
 impl BtcSell {
     pub fn new(
-        datetime: DateTime<Utc>,
+        date_time: DateTime<Utc>,
         amount: Amount,
         exchange_rate: ExchangeRate,
         cost_basis: CostBasis,
         reference: String,
     ) -> BtcSell {
         BtcSell {
-            datetime,
+            date_time,
             sold_btc: amount,
             exchange_rate,
             cost_basis,
@@ -174,17 +175,15 @@ pub enum ExchangeRateSource {
     BtcBuysAverage,
 }
 
-fn calc_btc_sell_by_lots_in_order(
+pub fn calc_btc_sell_by_lots_in_order(
     datetime: DateTime<Utc>,
     amount: Amount,
     exchange_rate: ExchangeRate,
     reference: impl Into<String>,
-    fifo: bool,
-    db: Db,
+    mut btc_buys: Vec<(BtcBuyId, BtcBuy)>,
 ) -> (Vec<(BtcBuyId, BtcBuy)>, BtcSell) {
     let mut btc_lots_sold = Vec::<(BtcBuyId, Amount, ExchangeRate)>::new();
     let mut found_total = Amount::ZERO;
-    let mut btc_buys = db.get_btc_buy_in_order_for_amount(amount, fifo);
     let mut btc_buys_iter = btc_buys.iter_mut();
     while found_total < amount {
         let diff = amount - found_total;
@@ -213,30 +212,28 @@ fn calc_btc_sell_by_lots_in_order(
     )
 }
 
-fn calc_btc_sell_by_lots_average(
+pub fn calc_btc_sell_by_lots_average(
     datetime: DateTime<Utc>,
     sold_btc: Amount,
     exchange_rate: ExchangeRate,
     reference: impl Into<String>,
-    db: Db,
+    all_btc_buys: Vec<(BtcBuyId, BtcBuy)>,
 ) -> BtcSell {
     let mut from: DateTime<Utc> = Utc::now();
     let mut to: DateTime<Utc> = Default::default();
     let mut btc_bought: Decimal = Default::default();
     let mut fiat_paid: Decimal = Default::default();
 
-    db.get_all_btc_buy()
-        .iter()
-        .for_each(|(_btc_buy_id, btc_buy)| {
-            if btc_buy.datetime < from {
-                from = btc_buy.datetime;
-            } else if btc_buy.datetime > to {
-                to = btc_buy.datetime;
-            }
-            let btc_amount = Decimal::from_f64(btc_buy.bought_btc.to_btc()).unwrap();
-            btc_bought += btc_amount;
-            fiat_paid += btc_amount * btc_buy.exchange_rate.rate;
-        });
+    all_btc_buys.iter().for_each(|(_btc_buy_id, btc_buy)| {
+        if btc_buy.date_time < from {
+            from = btc_buy.date_time;
+        } else if btc_buy.date_time > to {
+            to = btc_buy.date_time;
+        }
+        let btc_amount = Decimal::from_f64(btc_buy.bought_btc.to_btc()).unwrap();
+        btc_bought += btc_amount;
+        fiat_paid += btc_amount * btc_buy.exchange_rate.rate;
+    });
     let average_exchange_rate = ExchangeRate::new(
         exchange_rate.currency,
         fiat_paid / btc_bought,
@@ -307,16 +304,16 @@ pub mod test {
         test_btc_buys().iter().for_each(|(_btc_buy_id, btc_buy)| {
             db.new_btc_buy(btc_buy.clone());
         });
-
+        let amount = Amount::from_btc(1.25).unwrap();
+        let fifo_btc_buys_for_amount = db.get_btc_buy_in_order_for_amount(amount, true);
         let btc_sell_0_fifo = calc_btc_sell_by_lots_in_order(
             DateTime::parse_from_rfc3339("2025-05-05T09:40:40-05:00")
                 .unwrap()
                 .to_utc(),
-            Amount::from_btc(1.25).unwrap(),
+            amount,
             ExchangeRate::new(USD, Decimal::from(65_000), ExchangeRateSource::default()),
             "test_spend_0",
-            true,
-            db,
+            fifo_btc_buys_for_amount,
         );
         dbg!(&btc_sell_0_fifo);
     }
@@ -327,16 +324,16 @@ pub mod test {
         test_btc_buys().iter().for_each(|(_btc_buy_id, btc_buy)| {
             db.new_btc_buy(btc_buy.clone());
         });
-
+        let amount = Amount::from_btc(1.25).unwrap();
+        let lifo_btc_buys_for_amount = db.get_btc_buy_in_order_for_amount(amount, false);
         let btc_sell_0_lifo = calc_btc_sell_by_lots_in_order(
             DateTime::parse_from_rfc3339("2025-05-05T09:40:40-05:00")
                 .unwrap()
                 .to_utc(),
-            Amount::from_btc(1.25).unwrap(),
+            amount,
             ExchangeRate::new(USD, Decimal::from(65_000), ExchangeRateSource::default()),
             "test_spend_0",
-            false,
-            db,
+            lifo_btc_buys_for_amount,
         );
         dbg!(&btc_sell_0_lifo);
     }
@@ -347,7 +344,7 @@ pub mod test {
         test_btc_buys().iter().for_each(|(_btc_buy_id, btc_buy)| {
             db.new_btc_buy(btc_buy.clone());
         });
-
+        let all_btc_buys = db.get_all_btc_buy();
         let btc_sell_0_average = calc_btc_sell_by_lots_average(
             DateTime::parse_from_rfc3339("2025-05-05T09:40:40-05:00")
                 .unwrap()
@@ -355,7 +352,7 @@ pub mod test {
             Amount::from_btc(1.25).unwrap(),
             ExchangeRate::new(USD, Decimal::from(65_000), ExchangeRateSource::default()),
             "test_spend_0",
-            db,
+            all_btc_buys,
         );
         dbg!(&btc_sell_0_average);
     }

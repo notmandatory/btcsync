@@ -32,10 +32,17 @@ impl Db {
         // setup database file
         info!("database: {}", &database_file.display());
         let db = Database::create(database_file).expect("failed to create database");
+        // init empty tables so lookups don't fail
         let write_tx = db.begin_write().expect("failed to begin write transaction");
         write_tx
             .open_table(DAY_OPEN_TABLE)
             .expect("failed to open day open table for write");
+        write_tx
+            .open_table(BTC_BUY_REF_TABLE)
+            .expect("failed to open btc buy ref table for write");
+        write_tx
+            .open_table(BTC_SELL_REF_TABLE)
+            .expect("failed to open btc sell ref table for write");
         write_tx.commit().expect("failed to commit write");
         Db(db)
     }
@@ -200,6 +207,21 @@ impl Db {
         orig
     }
 
+    pub fn get_btc_buy_with_ref(&self, reference: impl Into<String>) -> Option<BtcBuyId> {
+        let read_tx = self
+            .0
+            .begin_read()
+            .expect("failed to begin write transaction");
+        let btc_buy_ref_table = read_tx
+            .open_table(BTC_BUY_REF_TABLE)
+            .expect("failed to open btc sell ref table for reading");
+
+        btc_buy_ref_table
+            .get(&reference.into())
+            .expect("failed to get btc buy with reference")
+            .map(|id| id.value())
+    }
+
     /// Create new BTC sell lot.
     pub fn new_btc_sell(&self, btc_sell: BtcSell) -> (BtcSellId, BtcSell) {
         dbg!("Inserting buy btc");
@@ -283,6 +305,21 @@ impl Db {
         };
         write_tx.commit().expect("failed to commit write");
         orig
+    }
+
+    pub fn get_btc_sell_with_ref(&self, reference: impl Into<String>) -> Option<BtcSellId> {
+        let read_tx = self
+            .0
+            .begin_read()
+            .expect("failed to begin write transaction");
+        let btc_sell_ref_table = read_tx
+            .open_table(BTC_SELL_REF_TABLE)
+            .expect("failed to open btc sell ref table for reading");
+
+        btc_sell_ref_table
+            .get(&reference.into())
+            .expect("failed to get btc sell with reference")
+            .map(|id| id.value())
     }
 
     /// Get BTC buy lots in order with sum of remaining amounts greater or equal to an amount.
@@ -411,10 +448,11 @@ impl redb::Value for BtcSell {
 mod test {
     use super::*;
     use crate::fiat::test::test_btc_buys;
+    use crate::fiat::{CostBasis, CurrencyCode, ExchangeRate, ExchangeRateSource};
     use tempfile::NamedTempFile;
 
     #[test]
-    fn test_insert_get_buy_btc() {
+    fn test_insert_get_btc_buy() {
         let temp_db_file = NamedTempFile::new()
             .expect("Failed to create named temp file")
             .into_temp_path()
@@ -423,9 +461,44 @@ mod test {
         let mut test_btc_buys = test_btc_buys();
         test_btc_buys.iter().for_each(|(_btc_buy_id, btc_buy)| {
             db.new_btc_buy(btc_buy.clone());
+            let btc_buy_ref = db.get_btc_buy_with_ref(&btc_buy.reference);
+            assert!(btc_buy_ref.is_some());
         });
         dbg!(db.get_all_btc_buy());
         dbg!(db.get_btc_buy_in_order_for_amount(Amount::from_btc(1.25).unwrap(), false));
         dbg!(db.get_btc_buy_in_order_for_amount(Amount::from_btc(1.25).unwrap(), true));
+    }
+
+    #[test]
+    fn test_insert_get_btc_sell() {
+        let temp_db_file = NamedTempFile::new()
+            .expect("Failed to create named temp file")
+            .into_temp_path()
+            .to_path_buf();
+        let db = Db::new(temp_db_file);
+        let btc_sell = BtcSell::new(
+            Utc::now(),
+            Amount::from_btc(1.25).unwrap(),
+            ExchangeRate::new(
+                CurrencyCode::USD,
+                Decimal::from(80_000),
+                ExchangeRateSource::CoindeskDayOpen,
+            ),
+            CostBasis::Average {
+                from: Utc::now(),
+                to: Utc::now(),
+                exchange_rate: ExchangeRate::new(
+                    CurrencyCode::USD,
+                    Decimal::from(60_000),
+                    ExchangeRateSource::CoindeskDayOpen,
+                ),
+            },
+            "Test Sell".into(),
+        );
+        let (btc_sell_id, btc_sell) = db.new_btc_sell(btc_sell);
+        let btc_sell_ref = db.get_btc_sell_with_ref(&btc_sell.reference);
+        assert!(btc_sell_ref.is_some());
+        let btc_sell_missing_ref = db.get_btc_sell_with_ref("missing ref");
+        assert!(btc_sell_missing_ref.is_none());
     }
 }

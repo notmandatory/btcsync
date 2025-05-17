@@ -2,10 +2,15 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 #![doc = include_str!("../README.md")]
 
+use crate::bitcoin::{TxDetails, TxStatus, TxType};
 use crate::cli::{CliOpts, CliSubCommand};
 use crate::coindesk::get_day_open;
 use crate::config::Config;
 use crate::db::Db;
+use crate::fiat::{
+    BtcBuy, CostBasisMethod, ExchangeRate, calc_btc_sell_by_lots_average,
+    calc_btc_sell_by_lots_in_order,
+};
 use bdk_bitcoind_rpc::Emitter;
 use bdk_bitcoind_rpc::bitcoincore_rpc::{Auth, Client, RpcApi};
 use bdk_wallet::KeychainKind::{External, Internal};
@@ -46,12 +51,12 @@ fn main() {
     // load or create wallets
     let mut wallets = load_or_create_wallets(&config, data_dir);
 
-    // sync all wallets at startup
-    sync_wallets(&config, data_dir, &mut wallets);
-
     // open redb file
     let db_file = Path::new("test_data/btcsync.redb").to_path_buf();
     let db = Db::new(db_file);
+
+    // sync all wallets at startup
+    sync_wallets(&config, data_dir, &mut wallets, &db);
 
     match cli_opts.subcommand {
         CliSubCommand::Bal => {
@@ -78,39 +83,33 @@ fn main() {
         CliSubCommand::Txs => {
             wallets.iter().for_each(|(name, wallet)| {
                 println!("\n{}: {}", name, wallet.balance().trusted_spendable());
-                let wallet_tip = wallet.latest_checkpoint().height();
                 let mut wallet_txs = wallet.transactions().collect::<Vec<_>>();
                 wallet_txs.sort_by_key(|wallet_tx| wallet_tx.chain_position);
                 wallet_txs.iter().rev().for_each(|wallet_tx| {
-                    let tx = &wallet_tx.tx_node.tx;
-                    let tx_id = tx.compute_txid();
-                    let (sent, received) = wallet.sent_and_received(tx);
-
-                    let chain_position = match wallet_tx.chain_position {
-                        ChainPosition::Confirmed { anchor, .. } => {
-                            let date_time = Utc
-                                .timestamp_opt(anchor.confirmation_time.to_i64().unwrap(), 0)
-                                .unwrap();
-                            let confirmations =
-                                wallet_tip - anchor.confirmation_height_upper_bound() + 1;
-                            if confirmations < 6 {
-                                format!("CONFIRMING({}): {}", confirmations, date_time)
-                            } else {
-                                format!("CONFIRMED: {}", date_time)
-                            }
+                    let tx_details = TxDetails::new(&wallet, wallet_tx);
+                    match tx_details.tx_type {
+                        TxType::Received(amount) => {
+                            println!(
+                                "{}: Txid {}: RECV {}",
+                                tx_details.tx_status,
+                                short_txid(&tx_details.tx),
+                                amount.display_dynamic()
+                            );
                         }
-                        ChainPosition::Unconfirmed { .. } => "UNCONFIRMED".to_string(),
-                    };
-
-                    if sent > received {
-                        // sent payment
-                        let fee = wallet.calculate_fee(tx).unwrap();
-                        let amount = sent - received - fee;
-                        println!("{}: SENT {}; fee {}", chain_position, amount, fee);
-                    } else {
-                        // received payment
-                        let amount = received - sent;
-                        println!("{}: RECV {}", chain_position, amount);
+                        TxType::Sent { amount, fee } => {
+                            println!(
+                                "{}: Txid {}: SENT {}",
+                                tx_details.tx_status,
+                                short_txid(&tx_details.tx),
+                                amount.display_dynamic()
+                            );
+                            println!(
+                                "{}: Txid {}: FEE  {}",
+                                tx_details.tx_status,
+                                short_txid(&tx_details.tx),
+                                fee.display_dynamic()
+                            );
+                        }
                     }
                 });
             });
@@ -118,10 +117,16 @@ fn main() {
     }
 }
 
+fn short_txid(tx: &Transaction) -> String {
+    let txid = tx.compute_txid().to_string();
+    format!("{}..{}", &txid[..6], &txid[txid.len() - 6..])
+}
+
 fn sync_wallets(
     config: &Config,
     data_dir: &PathBuf,
     wallets: &mut HashMap<String, PersistedWallet<Connection>>,
+    db: &Db,
 ) {
     // create RPC client
     let rpc_client: Client = if let Some(cookie_auth) = config.bitcoind_rpc().cookie_auth.clone() {
@@ -153,6 +158,133 @@ fn sync_wallets(
         rpc_sync_wallet(&mut wallet, &rpc_client);
         let mut conn = open_sqlite_connection(data_dir, name);
         wallet.persist(&mut conn).unwrap();
+        // create missing BtcBuy and BtcSell lots
+
+        let mut wallet_txs = wallet.transactions().collect::<Vec<_>>();
+        wallet_txs.sort_by_key(|wallet_tx| wallet_tx.chain_position);
+        wallet_txs
+            .iter()
+            .map(|wallet_tx| TxDetails::new(&wallet, wallet_tx))
+            .filter(|tx_details| match tx_details.tx_status {
+                TxStatus::Confirmed { .. } => true,
+                _ => false,
+            })
+            .for_each(|tx_details| {
+                match tx_details.tx_type {
+                    TxType::Received(amount) => {
+                        // check if buy lot was created
+                        if db
+                            .get_btc_buy_with_ref(tx_details.tx.compute_txid().to_string())
+                            .is_none()
+                        {
+                            // if not create and insert new lot
+                            let date_time = tx_details.tx_status.date_time().unwrap();
+                            let currency = config.fiat(name).currency;
+                            // TODO use exchange rate source
+                            let source = config.fiat(name).exchange_rate_source;
+                            let coindesk_apikey = config.coindesk_apikey();
+                            // get exchange rate for date_time and rate source
+                            let rate = get_day_open(&db, coindesk_apikey, currency, date_time);
+                            let exchange_rate = ExchangeRate {
+                                currency,
+                                rate,
+                                source,
+                            };
+                            let txid_ref = tx_details.tx.compute_txid().to_string();
+                            let btc_buy = BtcBuy::new(date_time, amount, exchange_rate, txid_ref);
+                            let (btc_buy_id, btc_buy) = db.new_btc_buy(btc_buy);
+                            println!("added btc_buy: {}, {:?}", btc_buy_id, btc_buy);
+                        }
+                    }
+                    TxType::Sent { amount, fee } => {
+                        // check if sell lot was created
+                        if db
+                            .get_btc_sell_with_ref(tx_details.tx.compute_txid().to_string())
+                            .is_none()
+                        {
+                            // if not create and insert new lot
+                            let date_time = tx_details.tx_status.date_time().unwrap();
+                            let currency = config.fiat(name).currency;
+                            // TODO use exchange rate source
+                            let source = config.fiat(name).exchange_rate_source;
+                            let coindesk_apikey = config.coindesk_apikey();
+                            // get exchange rate for date_time and rate source
+                            let rate = get_day_open(&db, coindesk_apikey, currency, date_time);
+                            let exchange_rate = ExchangeRate {
+                                currency,
+                                rate,
+                                source,
+                            };
+                            let txid_ref = tx_details.tx.compute_txid().to_string();
+                            match config.fiat(name).cost_basis {
+                                CostBasisMethod::FIFO => {
+                                    let fifo_btc_buys =
+                                        db.get_btc_buy_in_order_for_amount(amount, true);
+                                    let (updated_btc_buys, btc_sell) =
+                                        calc_btc_sell_by_lots_in_order(
+                                            date_time,
+                                            amount,
+                                            exchange_rate,
+                                            txid_ref,
+                                            fifo_btc_buys,
+                                        );
+                                    let new_btc_sell = db.new_btc_sell(btc_sell);
+                                    println!("added fifo btc_sell: {:?}", new_btc_sell);
+                                    updated_btc_buys.into_iter().for_each(
+                                        |(btc_buy_id, btc_buy)| {
+                                            let updated_btc_buy =
+                                                db.update_btc_buy(btc_buy_id, btc_buy.clone());
+                                            println!(
+                                                "updated btc_buy: {}, {:?}",
+                                                btc_buy_id, btc_buy
+                                            );
+                                        },
+                                    );
+                                }
+                                CostBasisMethod::LIFO => {
+                                    let lifo_btc_buys =
+                                        db.get_btc_buy_in_order_for_amount(amount, false);
+                                    let (updated_btc_buys, btc_sell) =
+                                        calc_btc_sell_by_lots_in_order(
+                                            date_time,
+                                            amount,
+                                            exchange_rate,
+                                            txid_ref,
+                                            lifo_btc_buys,
+                                        );
+                                    let new_btc_sell = db.new_btc_sell(btc_sell);
+                                    println!("added lifo btc_sell: {:?}", new_btc_sell);
+                                    updated_btc_buys.into_iter().for_each(
+                                        |(btc_buy_id, btc_buy)| {
+                                            let updated_btc_buy =
+                                                db.update_btc_buy(btc_buy_id, btc_buy.clone());
+                                            println!(
+                                                "updated btc_buy: {}, {:?}",
+                                                btc_buy_id, btc_buy
+                                            );
+                                        },
+                                    );
+                                }
+                                CostBasisMethod::AVERAGE => {
+                                    let all_btc_buys = db.get_all_btc_buy();
+                                    let btc_sell = calc_btc_sell_by_lots_average(
+                                        date_time,
+                                        amount,
+                                        exchange_rate,
+                                        txid_ref,
+                                        all_btc_buys,
+                                    );
+                                    let (btc_sell_id, btc_sell) = db.new_btc_sell(btc_sell);
+                                    println!(
+                                        "added average btc_sell: {}, {:?}",
+                                        btc_sell_id, btc_sell
+                                    );
+                                }
+                            };
+                        }
+                    }
+                }
+            });
         println!("done");
     })
 }

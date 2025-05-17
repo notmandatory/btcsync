@@ -103,7 +103,12 @@ mod test {
         let existing_data = db.get_all_day_open();
         dbg!(&existing_data);
         let date_in_past = Utc.with_ymd_and_hms(2024, 1, 1, 12, 30, 0).unwrap();
-        let open_price = get_day_open(&db, config.coindesk_apikey(), config.fiat("wallet1").currency, date_in_past);
+        let open_price = get_day_open(
+            &db,
+            config.coindesk_apikey(),
+            config.fiat("wallet1").currency,
+            date_in_past,
+        );
         dbg!(open_price);
     }
 }
