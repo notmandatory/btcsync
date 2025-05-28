@@ -4,13 +4,13 @@
 
 use crate::bitcoin::{TxDetails, TxStatus, TxType};
 use crate::cli::{CliOpts, CliSubCommand};
-use crate::coindesk::get_day_open;
 use crate::config::Config;
-use crate::db::Db;
-use crate::fiat::{
-    BtcBuy, CostBasisMethod, ExchangeRate, calc_btc_sell_by_lots_average,
+use crate::cost_basis::get_day_open;
+use crate::cost_basis::{
+    BtcBuy, CostBasisDb, CostBasisMethod, ExchangeRate, calc_btc_sell_by_lots_average,
     calc_btc_sell_by_lots_in_order,
 };
+use crate::invoice::InvoiceDb;
 use bdk_bitcoind_rpc::Emitter;
 use bdk_bitcoind_rpc::bitcoincore_rpc::{Auth, Client, RpcApi};
 use bdk_wallet::KeychainKind::{External, Internal};
@@ -20,6 +20,8 @@ use bdk_wallet::rusqlite::Connection;
 use bdk_wallet::{Balance, PersistedWallet, Wallet};
 use chrono::{TimeZone, Utc};
 use clap::Parser;
+use log::info;
+use redb::Database;
 use rust_decimal::Decimal;
 use rust_decimal::prelude::{FromPrimitive, ToPrimitive};
 use std::collections::HashMap;
@@ -27,12 +29,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
+mod bill_pay;
 mod bitcoin;
 mod cli;
-mod coindesk;
 mod config;
-mod db;
-mod fiat;
+mod cost_basis;
+mod invoice;
 
 fn main() {
     env_logger::init();
@@ -53,16 +55,21 @@ fn main() {
 
     // open redb file
     let db_file = Path::new("test_data/btcsync.redb").to_path_buf();
-    let db = Db::new(db_file);
+    // setup database file
+    info!("database: {}", &db_file.display());
+    let db = Database::create(db_file).expect("failed to create database");
+
+    let cost_basis_db = CostBasisDb::new(&db);
+    //let invoice_db = InvoiceDb::new(&db);
 
     // sync all wallets at startup
-    sync_wallets(&config, data_dir, &mut wallets, &db);
+    sync_wallets(&config, data_dir, &mut wallets, &cost_basis_db);
 
     match cli_opts.subcommand {
         CliSubCommand::Bal => {
             wallets.iter().for_each(|(name, wallet)| {
                 let day_open_price = get_day_open(
-                    &db,
+                    &cost_basis_db,
                     config.coindesk_apikey(),
                     config.fiat(name).currency,
                     Utc::now(),
@@ -126,7 +133,7 @@ fn sync_wallets(
     config: &Config,
     data_dir: &PathBuf,
     wallets: &mut HashMap<String, PersistedWallet<Connection>>,
-    db: &Db,
+    cost_basis_db: &CostBasisDb,
 ) {
     // create RPC client
     let rpc_client: Client = if let Some(cookie_auth) = config.bitcoind_rpc().cookie_auth.clone() {
@@ -173,7 +180,7 @@ fn sync_wallets(
                 match tx_details.tx_type {
                     TxType::Received(amount) => {
                         // check if buy lot was created
-                        if db
+                        if cost_basis_db
                             .get_btc_buy_with_ref(tx_details.tx.compute_txid().to_string())
                             .is_none()
                         {
@@ -184,7 +191,8 @@ fn sync_wallets(
                             let source = config.fiat(name).exchange_rate_source;
                             let coindesk_apikey = config.coindesk_apikey();
                             // get exchange rate for date_time and rate source
-                            let rate = get_day_open(&db, coindesk_apikey, currency, date_time);
+                            let rate =
+                                get_day_open(&cost_basis_db, coindesk_apikey, currency, date_time);
                             let exchange_rate = ExchangeRate {
                                 currency,
                                 rate,
@@ -192,13 +200,13 @@ fn sync_wallets(
                             };
                             let txid_ref = tx_details.tx.compute_txid().to_string();
                             let btc_buy = BtcBuy::new(date_time, amount, exchange_rate, txid_ref);
-                            let (btc_buy_id, btc_buy) = db.new_btc_buy(btc_buy);
+                            let (btc_buy_id, btc_buy) = cost_basis_db.new_btc_buy(btc_buy);
                             println!("added btc_buy: {}, {:?}", btc_buy_id, btc_buy);
                         }
                     }
                     TxType::Sent { amount, fee } => {
                         // check if sell lot was created
-                        if db
+                        if cost_basis_db
                             .get_btc_sell_with_ref(tx_details.tx.compute_txid().to_string())
                             .is_none()
                         {
@@ -209,7 +217,8 @@ fn sync_wallets(
                             let source = config.fiat(name).exchange_rate_source;
                             let coindesk_apikey = config.coindesk_apikey();
                             // get exchange rate for date_time and rate source
-                            let rate = get_day_open(&db, coindesk_apikey, currency, date_time);
+                            let rate =
+                                get_day_open(&cost_basis_db, coindesk_apikey, currency, date_time);
                             let exchange_rate = ExchangeRate {
                                 currency,
                                 rate,
@@ -219,7 +228,7 @@ fn sync_wallets(
                             match config.fiat(name).cost_basis {
                                 CostBasisMethod::FIFO => {
                                     let fifo_btc_buys =
-                                        db.get_btc_buy_in_order_for_amount(amount, true);
+                                        cost_basis_db.get_btc_buy_in_order_for_amount(amount, true);
                                     let (updated_btc_buys, btc_sell) =
                                         calc_btc_sell_by_lots_in_order(
                                             date_time,
@@ -228,12 +237,12 @@ fn sync_wallets(
                                             txid_ref,
                                             fifo_btc_buys,
                                         );
-                                    let new_btc_sell = db.new_btc_sell(btc_sell);
+                                    let new_btc_sell = cost_basis_db.new_btc_sell(btc_sell);
                                     println!("added fifo btc_sell: {:?}", new_btc_sell);
                                     updated_btc_buys.into_iter().for_each(
                                         |(btc_buy_id, btc_buy)| {
-                                            let updated_btc_buy =
-                                                db.update_btc_buy(btc_buy_id, btc_buy.clone());
+                                            let updated_btc_buy = cost_basis_db
+                                                .update_btc_buy(btc_buy_id, btc_buy.clone());
                                             println!(
                                                 "updated btc_buy: {}, {:?}",
                                                 btc_buy_id, btc_buy
@@ -242,8 +251,8 @@ fn sync_wallets(
                                     );
                                 }
                                 CostBasisMethod::LIFO => {
-                                    let lifo_btc_buys =
-                                        db.get_btc_buy_in_order_for_amount(amount, false);
+                                    let lifo_btc_buys = cost_basis_db
+                                        .get_btc_buy_in_order_for_amount(amount, false);
                                     let (updated_btc_buys, btc_sell) =
                                         calc_btc_sell_by_lots_in_order(
                                             date_time,
@@ -252,12 +261,12 @@ fn sync_wallets(
                                             txid_ref,
                                             lifo_btc_buys,
                                         );
-                                    let new_btc_sell = db.new_btc_sell(btc_sell);
+                                    let new_btc_sell = cost_basis_db.new_btc_sell(btc_sell);
                                     println!("added lifo btc_sell: {:?}", new_btc_sell);
                                     updated_btc_buys.into_iter().for_each(
                                         |(btc_buy_id, btc_buy)| {
-                                            let updated_btc_buy =
-                                                db.update_btc_buy(btc_buy_id, btc_buy.clone());
+                                            let updated_btc_buy = cost_basis_db
+                                                .update_btc_buy(btc_buy_id, btc_buy.clone());
                                             println!(
                                                 "updated btc_buy: {}, {:?}",
                                                 btc_buy_id, btc_buy
@@ -266,7 +275,7 @@ fn sync_wallets(
                                     );
                                 }
                                 CostBasisMethod::AVERAGE => {
-                                    let all_btc_buys = db.get_all_btc_buy();
+                                    let all_btc_buys = cost_basis_db.get_all_btc_buy();
                                     let btc_sell = calc_btc_sell_by_lots_average(
                                         date_time,
                                         amount,
@@ -274,7 +283,8 @@ fn sync_wallets(
                                         txid_ref,
                                         all_btc_buys,
                                     );
-                                    let (btc_sell_id, btc_sell) = db.new_btc_sell(btc_sell);
+                                    let (btc_sell_id, btc_sell) =
+                                        cost_basis_db.new_btc_sell(btc_sell);
                                     println!(
                                         "added average btc_sell: {}, {:?}",
                                         btc_sell_id, btc_sell

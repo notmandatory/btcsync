@@ -1,11 +1,13 @@
 // Copyright (c) 2025 BTCSync Contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use crate::fiat::{BtcBuy, BtcBuyId, BtcSell, BtcSellId};
+use super::{BtcBuy, BtcBuyId, BtcSell, BtcSellId};
 use bdk_wallet::bitcoin::Amount;
 use chrono::{DateTime, Utc};
 use log::{debug, info};
-use redb::{Database, ReadOnlyTable, ReadableTable, TableDefinition};
+use redb::{
+    Database, ReadOnlyTable, ReadTransaction, ReadableTable, TableDefinition, WriteTransaction,
+};
 use rust_decimal::Decimal;
 use std::path::PathBuf;
 
@@ -25,15 +27,12 @@ const BTC_SELL_ID_TABLE: TableDefinition<BtcSellId, BtcSell> =
 const BTC_SELL_REF_TABLE: TableDefinition<String, BtcSellId> =
     TableDefinition::new("btc_sell_ref_table");
 
-pub struct Db(pub Database);
+pub struct CostBasisDb<'db>(&'db Database);
 
-impl Db {
-    pub fn new(database_file: PathBuf) -> Self {
-        // setup database file
-        info!("database: {}", &database_file.display());
-        let db = Database::create(database_file).expect("failed to create database");
-        // init empty tables so lookups don't fail
+impl<'db> CostBasisDb<'db> {
+    pub fn new(db: &'db Database) -> Self {
         let write_tx = db.begin_write().expect("failed to begin write transaction");
+        // init empty tables so lookups don't fail
         write_tx
             .open_table(DAY_OPEN_TABLE)
             .expect("failed to open day open table for write");
@@ -43,8 +42,7 @@ impl Db {
         write_tx
             .open_table(BTC_SELL_REF_TABLE)
             .expect("failed to open btc sell ref table for write");
-        write_tx.commit().expect("failed to commit write");
-        Db(db)
+        CostBasisDb(db)
     }
 
     pub fn get_all_day_open(&self) -> Vec<(DateTime<Utc>, Decimal)> {
@@ -95,8 +93,7 @@ impl Db {
     }
 
     pub fn insert_day_open_prices(&self, prices: Vec<(DateTime<Utc>, Decimal)>) {
-        //dbg!("Inserting prices");
-        let write_tx = self
+        let mut write_tx = self
             .0
             .begin_write()
             .expect("failed to begin write transaction");
@@ -104,6 +101,7 @@ impl Db {
             let mut day_open_table = write_tx
                 .open_table(DAY_OPEN_TABLE)
                 .expect("failed to open day open table for write");
+
             prices.into_iter().for_each(|(date_time, price)| {
                 let day_timestamp = date_time
                     .date_naive()
@@ -121,7 +119,9 @@ impl Db {
                 }
             });
         }
-        write_tx.commit().expect("failed to commit write");
+        write_tx
+            .commit()
+            .expect("failed to commit write transaction");
     }
 
     /// Create new BTC buy lot.
@@ -162,13 +162,14 @@ impl Db {
             );
             new_id
         };
-        write_tx.commit().expect("failed to commit write");
+        write_tx
+            .commit()
+            .expect("failed to commit write transaction");
         (new_id, btc_buy)
     }
 
     /// Update existing BTC buy lot. Returns original BTC buy lot.
     pub fn update_btc_buy(&self, id: BtcBuyId, btc_buy: BtcBuy) -> (BtcBuyId, BtcBuy) {
-        dbg!("Inserting buy btc");
         let write_tx = self
             .0
             .begin_write()
@@ -211,7 +212,7 @@ impl Db {
         let read_tx = self
             .0
             .begin_read()
-            .expect("failed to begin write transaction");
+            .expect("failed to begin read transaction");
         let btc_buy_ref_table = read_tx
             .open_table(BTC_BUY_REF_TABLE)
             .expect("failed to open btc sell ref table for reading");
@@ -224,7 +225,6 @@ impl Db {
 
     /// Create new BTC sell lot.
     pub fn new_btc_sell(&self, btc_sell: BtcSell) -> (BtcSellId, BtcSell) {
-        dbg!("Inserting buy btc");
         let write_tx = self
             .0
             .begin_write()
@@ -262,13 +262,14 @@ impl Db {
             );
             new_id
         };
-        write_tx.commit().expect("failed to commit write");
+        write_tx
+            .commit()
+            .expect("failed to commit write transaction");
         (new_id, btc_sell)
     }
 
     /// Update existing BTC sell lot. Returns original BTC sell lot.
     pub fn update_btc_sell(&self, id: BtcSellId, btc_sell: BtcSell) -> (BtcSellId, BtcSell) {
-        dbg!("Inserting buy btc");
         let write_tx = self
             .0
             .begin_write()
@@ -303,7 +304,9 @@ impl Db {
             }
             (id, orig_btc_sell)
         };
-        write_tx.commit().expect("failed to commit write");
+        write_tx
+            .commit()
+            .expect("failed to commit write transaction");
         orig
     }
 
@@ -311,7 +314,7 @@ impl Db {
         let read_tx = self
             .0
             .begin_read()
-            .expect("failed to begin write transaction");
+            .expect("failed to begin read transaction");
         let btc_sell_ref_table = read_tx
             .open_table(BTC_SELL_REF_TABLE)
             .expect("failed to open btc sell ref table for reading");
@@ -331,17 +334,16 @@ impl Db {
         let read_tx = self
             .0
             .begin_read()
-            .expect("failed to begin write transaction");
-
+            .expect("failed to begin read transaction");
         let btc_buy_id_table = read_tx
             .open_table(BTC_BUY_ID_TABLE)
             .expect("failed to open btc buy id table for write");
 
         let mut btc_buy_iter = if fifo {
-            Box::new(self.btc_buy_iter(&btc_buy_id_table))
+            Box::new(Self::btc_buy_iter(&btc_buy_id_table))
                 as Box<dyn Iterator<Item = (BtcBuyId, BtcBuy)>>
         } else {
-            Box::new(self.btc_buy_iter(&btc_buy_id_table).rev())
+            Box::new(Self::btc_buy_iter(&btc_buy_id_table).rev())
                 as Box<dyn Iterator<Item = (BtcBuyId, BtcBuy)>>
         };
 
@@ -361,17 +363,15 @@ impl Db {
         let read_tx = self
             .0
             .begin_read()
-            .expect("failed to begin write transaction");
-
+            .expect("failed to begin read transaction");
         let btc_buy_id_table = read_tx
             .open_table(BTC_BUY_ID_TABLE)
             .expect("failed to open btc buy id table for write");
 
-        self.btc_buy_iter(&btc_buy_id_table).rev().collect()
+        Self::btc_buy_iter(&btc_buy_id_table).rev().collect()
     }
 
     fn btc_buy_iter(
-        &self,
         btc_buy_id_table: &ReadOnlyTable<BtcBuyId, BtcBuy>,
     ) -> impl Sized + DoubleEndedIterator<Item = (BtcBuyId, BtcBuy)> {
         btc_buy_id_table
@@ -447,8 +447,8 @@ impl redb::Value for BtcSell {
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::fiat::test::test_btc_buys;
-    use crate::fiat::{CostBasis, CurrencyCode, ExchangeRate, ExchangeRateSource};
+    use crate::cost_basis::test::test_btc_buys;
+    use crate::cost_basis::{CostBasis, CurrencyCode, ExchangeRate, ExchangeRateSource};
     use tempfile::NamedTempFile;
 
     #[test]
@@ -457,16 +457,18 @@ mod test {
             .expect("Failed to create named temp file")
             .into_temp_path()
             .to_path_buf();
-        let db = Db::new(temp_db_file);
+        let db = Database::create(temp_db_file).expect("failed to create database");
+        let cost_basis_db = CostBasisDb::new(&db);
         let mut test_btc_buys = test_btc_buys();
         test_btc_buys.iter().for_each(|(_btc_buy_id, btc_buy)| {
-            db.new_btc_buy(btc_buy.clone());
-            let btc_buy_ref = db.get_btc_buy_with_ref(&btc_buy.reference);
+            cost_basis_db.new_btc_buy(btc_buy.clone());
+            let btc_buy_ref = cost_basis_db.get_btc_buy_with_ref(&btc_buy.reference);
             assert!(btc_buy_ref.is_some());
         });
-        dbg!(db.get_all_btc_buy());
-        dbg!(db.get_btc_buy_in_order_for_amount(Amount::from_btc(1.25).unwrap(), false));
-        dbg!(db.get_btc_buy_in_order_for_amount(Amount::from_btc(1.25).unwrap(), true));
+        let read_tx = db.begin_read().expect("failed to begin read transaction");
+        dbg!(cost_basis_db.get_all_btc_buy());
+        dbg!(cost_basis_db.get_btc_buy_in_order_for_amount(Amount::from_btc(1.25).unwrap(), false));
+        dbg!(cost_basis_db.get_btc_buy_in_order_for_amount(Amount::from_btc(1.25).unwrap(), true));
     }
 
     #[test]
@@ -475,7 +477,9 @@ mod test {
             .expect("Failed to create named temp file")
             .into_temp_path()
             .to_path_buf();
-        let db = Db::new(temp_db_file);
+        let db = Database::create(temp_db_file).expect("failed to create database");
+        let cost_basis_db = CostBasisDb::new(&db);
+
         let btc_sell = BtcSell::new(
             Utc::now(),
             Amount::from_btc(1.25).unwrap(),
@@ -495,10 +499,13 @@ mod test {
             },
             "Test Sell".into(),
         );
-        let (btc_sell_id, btc_sell) = db.new_btc_sell(btc_sell);
-        let btc_sell_ref = db.get_btc_sell_with_ref(&btc_sell.reference);
+        let (btc_sell_id, btc_sell) = {
+            let (btc_sell_id, btc_sell) = cost_basis_db.new_btc_sell(btc_sell);
+            (btc_sell_id, btc_sell)
+        };
+        let btc_sell_ref = cost_basis_db.get_btc_sell_with_ref(&btc_sell.reference);
         assert!(btc_sell_ref.is_some());
-        let btc_sell_missing_ref = db.get_btc_sell_with_ref("missing ref");
+        let btc_sell_missing_ref = cost_basis_db.get_btc_sell_with_ref("missing ref");
         assert!(btc_sell_missing_ref.is_none());
     }
 }

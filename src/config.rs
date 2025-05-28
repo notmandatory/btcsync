@@ -1,7 +1,7 @@
 // Copyright (c) 2025 BTCSync Contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use crate::fiat::{CostBasisMethod, CurrencyCode, ExchangeRateSource};
+use crate::cost_basis::{CostBasisMethod, CurrencyCode, ExchangeRateSource};
 use bdk_wallet::bitcoin::Network;
 use bdk_wallet::descriptor::ExtendedDescriptor;
 use serde::Deserialize;
@@ -26,7 +26,7 @@ pub struct Config {
     default_fiat: Option<FiatConfig>,
 
     /// Default account config
-    default_accounts: Option<AccountsConfig>,
+    default_accounts: Option<AccountConfig>,
 
     /// Specific bitcoin wallet configs
     wallets: HashMap<String, WalletConfig>,
@@ -66,10 +66,10 @@ impl Config {
         }
     }
 
-    pub fn accounts(&self, wallet_name: &str) -> &AccountsConfig {
+    pub fn account(&self, wallet_name: &str) -> &AccountConfig {
         let default_accounts = self.default_accounts.as_ref();
         if let Some(wallet_config) = self.wallets.get(wallet_name) {
-            if let Some(accounts_config) = &wallet_config.accounts_config {
+            if let Some(accounts_config) = &wallet_config.account_config {
                 accounts_config
             } else {
                 default_accounts.expect("No wallet or default accounts config")
@@ -109,18 +109,20 @@ pub struct FiatConfig {
 
 /// Account labels config.
 #[derive(Debug, Deserialize, PartialOrd, Ord, PartialEq, Eq, Clone)]
-pub struct AccountsConfig {
-    /// Default accounts payable label
+pub struct AccountConfig {
+    /// Bitcoin asset account label
+    pub bitcoin_label: String,
+    /// Accounts payable label
     pub ap_label: String,
-    /// Default accounts receivable label
+    /// Accounts receivable label
     pub ar_label: String,
-    /// Default realized gain/loss label
+    /// Realized gain/loss label
     pub realized_label: String,
-    /// Default unrealized gain/loss label
+    /// Unrealized gain/loss label
     pub unrealized_label: String,
-    /// Default bitcoin on-chain fee label
+    /// Bitcoin on-chain fee label
     pub onchain_fee_label: String,
-    /// Default bitcoin broker exchange fee label
+    /// Bitcoin broker exchange fee label
     pub exchange_fee_label: String,
 }
 
@@ -130,7 +132,7 @@ pub struct WalletConfig {
     /// Public key bitcoin wallet multi-path descriptor
     pub descriptor: ExtendedDescriptor,
     pub fiat_config: Option<FiatConfig>,
-    pub accounts_config: Option<AccountsConfig>,
+    pub account_config: Option<AccountConfig>,
 }
 
 impl WalletConfig {

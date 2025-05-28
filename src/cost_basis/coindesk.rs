@@ -1,9 +1,9 @@
 // Copyright (c) 2025 BTCSync Contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use crate::db::Db;
-use crate::fiat::CurrencyCode;
+use super::{CostBasisDb, CurrencyCode, db};
 use chrono::{DateTime, TimeZone, Utc};
+use redb::{ReadTransaction, WriteTransaction};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Deserializer};
 use std::ops::Sub;
@@ -13,12 +13,12 @@ use std::ops::Sub;
 /// If the price data is missing, all day price quotes from current day to missing day are
 /// retrieved and stored in the database.
 pub fn get_day_open(
-    db: &Db,
+    cost_basis_db: &CostBasisDb,
     coindesk_apikey: &str,
     currency: CurrencyCode,
     date_time: DateTime<Utc>,
 ) -> Decimal {
-    let opt_day_open = db.get_day_open(date_time);
+    let opt_day_open = cost_basis_db.get_day_open(date_time);
     if let Some(day_open) = opt_day_open {
         day_open
     } else {
@@ -48,9 +48,9 @@ pub fn get_day_open(
             .map(|ohlc| (ohlc.timestamp, ohlc.open))
             .collect::<Vec<_>>();
 
-        db.insert_day_open_prices(day_open_prices);
-        //dbg!(date_time);
-        db.get_day_open(date_time)
+        cost_basis_db.insert_day_open_prices(day_open_prices);
+        cost_basis_db
+            .get_day_open(date_time)
             .expect("Get day open price was unsuccessful")
     }
 }
@@ -90,21 +90,22 @@ struct CoindeskHistoricalOhlcRequest {
 #[cfg(test)]
 mod test {
     use super::*;
-    use std::path::{Path, PathBuf};
-
     use crate::config::Config;
+    use redb::Database;
+    use std::path::{Path, PathBuf};
 
     #[test]
     #[ignore] // this should go into an integration test suite
     fn test_get_coindesk_quote() {
         let config = Config::load("test_data/btcsync.toml");
         let db_file = Path::new("test_data/btcsync.redb").to_path_buf();
-        let db = Db::new(db_file);
-        let existing_data = db.get_all_day_open();
+        let db = Database::open(&db_file).expect("database failed to open");
+        let cost_basis_db = CostBasisDb::new(&db);
+        let existing_data = cost_basis_db.get_all_day_open();
         dbg!(&existing_data);
         let date_in_past = Utc.with_ymd_and_hms(2024, 1, 1, 12, 30, 0).unwrap();
         let open_price = get_day_open(
-            &db,
+            &cost_basis_db,
             config.coindesk_apikey(),
             config.fiat("wallet1").currency,
             date_in_past,

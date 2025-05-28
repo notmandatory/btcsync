@@ -9,6 +9,22 @@ default:
   echo
   just --list
 
+# format the project code
+[group('dev')]
+fmt:
+    cargo +nightly fmt
+
+# build the project
+[group('dev')]
+build: fmt
+    cargo build
+
+
+# test the project
+[group('dev')]
+test:
+    cargo test
+
 # start regtest bitcoind in /tmp/bitcoind directory
 [group('regtest')]
 start:
@@ -75,12 +91,12 @@ rpc command wallet=default_wallet:
     bitcoin-cli -named -datadir=/tmp/bitcoind -regtest -rpcwallet={{wallet}} {{command}}
 
 # remove test sqlite and redb data files
-[group('btcsync')]
+[group('test')]
 remove:
     rm test_data/*.sqlite test_data/*.redb
 
 # run with test data
-[group('btcsync')]
+[group('test')]
 run cmd:
     cargo run -- -c ./test_data/btcsync.toml -d ./test_data {{cmd}}
 
