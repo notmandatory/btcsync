@@ -8,12 +8,11 @@ use bdk_wallet::bitcoin::address::{NetworkChecked, NetworkUnchecked};
 use chrono::{DateTime, TimeDelta, Utc};
 use rust_decimal::Decimal;
 use rust_decimal::prelude::Zero;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::ops::Add;
 
+use crate::config::BankConfig;
 pub use db::*;
-
-pub type InvoiceId = u32;
 
 /// An invoice is a formal document issued by a seller to a buyer, detailing the products or
 /// services provided, their quantities, prices, and the total amount due for payment. It
@@ -35,12 +34,14 @@ pub struct Invoice {
     date: DateTime<Utc>,
     // due date
     due_date: DueDate,
-    // all method percents must equal 1.0
+    // all method percents must equal 100.0
     payment_methods: Vec<PaymentMethod>,
+    // items
+    items: Vec<InvoiceItem>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq, Eq, Clone)]
-enum DueDate {
+pub enum DueDate {
     #[default]
     OnReceipt,
     Exact(DateTime<Utc>),
@@ -54,15 +55,20 @@ impl Invoice {
         buyer: S,
         date: DateTime<Utc>,
         due_date: DueDate,
+        payment_methods: Vec<PaymentMethod>,
+        items: Vec<InvoiceItem>,
     ) -> Self {
-        Invoice {
+        let mut invoice = Invoice {
             number: number.into(),
             seller: seller.into(),
             buyer: buyer.into(),
             date,
             due_date,
+            items,
             ..Default::default()
-        }
+        };
+        invoice.set_payment_methods(payment_methods);
+        invoice
     }
 
     pub fn set_number(&mut self, number: String) {
@@ -93,11 +99,15 @@ impl Invoice {
         self.payment_methods = payment_methods;
     }
 
+    pub fn set_po_number<S: Into<String>>(&mut self, po_number: S) {
+        self.po_number = Some(po_number.into());
+    }
+
     pub fn set_memo<S: Into<String>>(&mut self, memo: S) {
         self.memo = Some(memo.into());
     }
 
-    pub fn addresses(&self) -> Vec<Address<NetworkUnchecked>> {
+    pub fn addresses(&self) -> Vec<Address> {
         self.payment_methods
             .iter()
             .filter_map(|pm| match pm {
@@ -114,6 +124,10 @@ impl Invoice {
             DueDate::NetDays(days) => self.date.add(TimeDelta::days(days as i64)),
         }
     }
+
+    pub fn total(&self) -> Decimal {
+        self.items.iter().map(|i| i.unit_price * i.quantity).sum()
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]
@@ -123,21 +137,50 @@ pub enum PaymentMethod {
         // percent to pay with bitcoin
         percent: Decimal,
         // address to send btc percent payment to
-        address: Address<NetworkUnchecked>,
+        #[serde(deserialize_with = "assume_checked")]
+        address: Address,
     },
     // pay with default fiat currency by bank wire
     Wire {
         // percent to pay by wire
         percent: Decimal,
-        routing: String,
-        account: String,
+        // bank wire details
+        bank_config: BankConfig,
     },
+}
+
+// TODO shouldn't need this or should be actually checked
+fn assume_checked<'de, D>(deserializer: D) -> Result<Address, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let address_unchecked: Address<NetworkUnchecked> =
+        Address::<NetworkUnchecked>::deserialize(deserializer)?;
+    let address_checked = address_unchecked.assume_checked();
+    Ok(address_checked)
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]
 pub struct InvoiceItem {
-    number: u32,
     quantity: Decimal,
+    units: String,
+    // price in base currency
     unit_price: Decimal,
     description: String,
+}
+
+impl InvoiceItem {
+    pub fn new<S: Into<String>>(
+        quantity: Decimal,
+        units: S,
+        unit_price: Decimal,
+        description: S,
+    ) -> Self {
+        InvoiceItem {
+            quantity,
+            units: units.into(),
+            unit_price,
+            description: description.into(),
+        }
+    }
 }

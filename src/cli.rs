@@ -1,7 +1,9 @@
 // Copyright (c) 2025 BTCSync Contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use clap::{Parser, Subcommand};
+use crate::invoice::PaymentMethod;
+use chrono::{DateTime, Utc};
+use clap::{Args, Parser, Subcommand};
 use std::path::PathBuf;
 
 #[derive(PartialEq, Clone, Debug, Parser)]
@@ -33,8 +35,38 @@ pub struct CliOpts {
 #[derive(Debug, Subcommand, Clone, PartialEq)]
 #[command(rename_all = "snake")]
 pub enum CliSubCommand {
+    /// Wallet sub-commands
+    #[command(subcommand)]
+    Wallet(WalletSubCommand),
+    /// Invoice sub-commands
+    #[command(subcommand)]
+    Invoice(InvoiceSubCommand),
+}
+
+/// Wallet sub-commands.
+#[derive(Debug, Subcommand, Clone, PartialEq)]
+#[command(rename_all = "snake")]
+pub enum WalletSubCommand {
     /// Get wallet balances
     Bal,
     /// Get wallet transactions
     Txs,
+}
+
+/// Invoice sub-commands.
+#[derive(Debug, Subcommand, Clone, PartialEq)]
+#[command(rename_all = "snake")]
+pub enum InvoiceSubCommand {
+    /// Create new AR invoice(s)
+    New,
+    /// Get summary list of invoices
+    Sum,
+    /// Get details for an invoice
+    Det,
+    /// Import AP invoice(s) from base64 encoded cbor data
+    Imp,
+    /// Export AR invoice(s) to base64 encoded cbor data
+    Exp,
+    /// Create PSBT for AP invoice(s) payable in Bitcoin
+    Pay,
 }

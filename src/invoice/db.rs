@@ -1,22 +1,32 @@
 // Copyright (c) 2025 BTCSync Contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use crate::invoice::{Invoice, InvoiceId, InvoiceItem};
-use redb::{Database, MultimapTableDefinition, ReadableTable, TableDefinition};
+use crate::invoice::Invoice;
+use bdk_wallet::bitcoin::Address;
+use bdk_wallet::bitcoin::address::NetworkUnchecked;
+use chrono::{DateTime, Datelike, Utc};
+use redb::{Database, ReadableTable, TableDefinition, WriteTransaction};
 
-const AP_INVOICE_ID_TABLE: TableDefinition<InvoiceId, Invoice> =
+// seller, number -> invoice
+const AP_INVOICE_ID_TABLE: TableDefinition<(String, String), Invoice> =
     TableDefinition::new("ap_invoice_id_table");
 
-const AP_INVOICE_BTC_ADDRESS_TABLE: TableDefinition<String, InvoiceId> =
+// address -> seller, number
+const AP_INVOICE_BTC_ADDRESS_TABLE: TableDefinition<String, (String, String)> =
     TableDefinition::new("ap_invoice_btc_address_table");
 
-const AP_INVOICE_ITEM_TABLE: MultimapTableDefinition<InvoiceId, InvoiceItem> =
-    MultimapTableDefinition::new("ap_invoice_item_table");
+const AR_INVOICE_NUM_PREFIX: &str = "INV-";
 
-const AR_INVOICE_ID_TABLE: TableDefinition<InvoiceId, Invoice> =
+// year, month -> number
+const AR_INVOICE_NUM_TABLE: TableDefinition<(u32, u32), u32> =
+    TableDefinition::new("ar_invoice_num_table");
+
+// seller, number -> invoice
+const AR_INVOICE_ID_TABLE: TableDefinition<(String, String), Invoice> =
     TableDefinition::new("ar_invoice_id_table");
 
-const AR_INVOICE_BTC_ADDRESS_TABLE: TableDefinition<String, InvoiceId> =
+// address -> seller, number
+const AR_INVOICE_BTC_ADDRESS_TABLE: TableDefinition<String, (String, String)> =
     TableDefinition::new("ar_invoice_btc_address_table");
 
 pub struct InvoiceDb<'db>(&'db Database);
@@ -25,120 +35,178 @@ impl<'db> InvoiceDb<'db> {
     pub fn new(db: &'db Database) -> Self {
         // init empty tables so lookups don't fail
         let write_tx = db.begin_write().expect("failed to begin write transaction");
-        write_tx
-            .open_table(AP_INVOICE_ID_TABLE)
-            .expect("failed to ap invoice id table for write");
-        write_tx
-            .open_table(AP_INVOICE_BTC_ADDRESS_TABLE)
-            .expect("failed to ap invoice btc address table for write");
-        write_tx
-            .open_table(AR_INVOICE_ID_TABLE)
-            .expect("failed to ar invoice id table for write");
-        write_tx
-            .open_table(AR_INVOICE_BTC_ADDRESS_TABLE)
-            .expect("failed to ar invoice btc address table for write");
+        {
+            write_tx
+                .open_table(AP_INVOICE_ID_TABLE)
+                .expect("failed to open ap invoice id table for write");
+            write_tx
+                .open_table(AP_INVOICE_BTC_ADDRESS_TABLE)
+                .expect("failed to open ap invoice btc address table for write");
 
+            write_tx
+                .open_table(AR_INVOICE_NUM_TABLE)
+                .expect("failed to open ar invoice next number table for write");
+            write_tx
+                .open_table(AR_INVOICE_ID_TABLE)
+                .expect("failed to open ar invoice id table for write");
+            write_tx
+                .open_table(AR_INVOICE_BTC_ADDRESS_TABLE)
+                .expect("failed to open ar invoice btc address table for write");
+        }
+        write_tx.commit().expect("failed to commit transaction");
         InvoiceDb(db)
     }
 
-    pub fn new_invoice(&self, mut invoice: Invoice) -> (InvoiceId, Invoice) {
+    // insert new or update existing invoice, also insert or update related addresses
+    fn insert_invoice(
+        &self,
+        invoice: &Invoice,
+        invoice_id_table: TableDefinition<(String, String), Invoice>,
+        invoice_btc_address_table: TableDefinition<String, (String, String)>,
+    ) {
         let write_tx = self
             .0
             .begin_write()
             .expect("failed to begin write transaction");
-        let (invoice_id, invoice) = {
-            let mut ap_invoice_id_table = write_tx
-                .open_table(AP_INVOICE_ID_TABLE)
-                .expect("failed to ap invoice id table");
-            // find next invoice id
-            let opt_last_id: Option<InvoiceId> = ap_invoice_id_table
-                .last()
-                .expect("failed to get last invoice")
-                .map(|(inv_id_ag, _)| inv_id_ag.value());
-            let invoice_id = if let Some(last_id) = opt_last_id {
-                last_id + 1
-            } else {
-                0
-            };
-            // set invoice id and insert invoice
-            invoice.set_number(format!("INV-{}", invoice_id));
-            let found = ap_invoice_id_table
-                .insert(invoice_id, &invoice)
-                .expect("failed to insert new invoice");
-            assert!(!found.is_some(), "duplicate invoice id found");
-            // insert any btc addresses associated with this invoice
-            let addresses = invoice.addresses();
-            if !addresses.is_empty() {
-                let mut ap_invoice_btc_address_table = write_tx
-                    .open_table(AP_INVOICE_BTC_ADDRESS_TABLE)
-                    .expect("failed to ap invoice btc address table");
-                addresses.iter().cloned().for_each(|address| {
-                    ap_invoice_btc_address_table
-                        // TODO check addresses match configured network
-                        .insert(address.assume_checked().to_string(), invoice_id)
-                        .expect("failed to insert invoice btc address");
-                });
-            }
-            (invoice_id, invoice)
-        };
-        write_tx
-            .commit()
-            .expect("failed to commit new invoice transaction");
-        (invoice_id, invoice)
-    }
-
-    pub fn update_invoice(&self, invoice_id: InvoiceId, invoice: Invoice) -> (InvoiceId, Invoice) {
-        let write_tx = self
-            .0
-            .begin_write()
-            .expect("failed to begin write transaction");
-        let (invoice_id, invoice) = {
-            let mut ap_invoice_id_table = write_tx
-                .open_table(AP_INVOICE_ID_TABLE)
-                .expect("failed to ap invoice id table");
-            let found = ap_invoice_id_table
-                .insert(invoice_id, &invoice)
-                .expect("failed to insert new invoice");
-            assert!(found.is_some(), "existing with invoice id not found");
-            let mut ap_invoice_btc_address_table = write_tx
-                .open_table(AP_INVOICE_BTC_ADDRESS_TABLE)
-                .expect("failed to open ap invoice btc address table");
+        {
+            let invoice_id = (invoice.seller.clone(), invoice.number.clone());
+            let mut invoice_id_table = write_tx
+                .open_table(invoice_id_table)
+                .expect("failed to open invoice id table");
+            let found = invoice_id_table
+                .insert(&invoice_id, invoice)
+                .expect("failed to insert new invoice")
+                .map(|i| i.value());
+            let mut invoice_btc_address_table = write_tx
+                .open_table(invoice_btc_address_table)
+                .expect("failed to open invoice btc address table");
             // remove original found btc addresses
-            if let Some(found) = found {
-                let found_addresses = found.value().addresses();
+            if let Some(found) = &found {
+                let found_addresses = found.addresses();
                 found_addresses.iter().cloned().for_each(|address| {
-                    ap_invoice_btc_address_table
-                        // TODO check addresses match configured network
-                        .remove(address.assume_checked().to_string())
+                    invoice_btc_address_table
+                        .remove(address.to_string())
                         .expect("failed to remove invoice btc address");
                 });
             }
             // re-insert btc addresses associated with updated invoice
-            let addresses = &invoice.addresses();
+            let addresses = invoice.addresses();
             addresses.iter().cloned().for_each(|address| {
-                ap_invoice_btc_address_table
+                invoice_btc_address_table
                     // TODO check addresses match configured network
-                    .insert(address.assume_checked().to_string(), invoice_id)
+                    .insert(&address.to_string(), &invoice_id)
                     .expect("failed to insert invoice btc address");
             });
-            (invoice_id, invoice)
+            invoice_id
         };
         write_tx
             .commit()
             .expect("failed to commit new invoice transaction");
-        (invoice_id, invoice)
     }
 
-    pub fn get_invoice(&self, invoice_id: InvoiceId) -> Option<Invoice> {
+    fn get_invoice(
+        &self,
+        invoice_id: (String, String),
+        invoice_id_table: TableDefinition<(String, String), Invoice>,
+    ) -> Option<Invoice> {
         let read_tx = self
             .0
             .begin_read()
             .expect("failed to begin read transaction");
-        let ap_invoice_id_table = read_tx
-            .open_table(AP_INVOICE_ID_TABLE)
-            .expect("failed to ap invoice id table");
-        ap_invoice_id_table.get(invoice_id).expect("failed to get invoice id")
+        let invoice_id_table = read_tx
+            .open_table(invoice_id_table)
+            .expect("failed to open invoice id table");
+        invoice_id_table
+            .get(invoice_id)
+            .expect("failed to get invoice id")
             .map(|invoice| invoice.value())
+    }
+
+    fn get_invoice_by_address(
+        &self,
+        address: Address<NetworkUnchecked>,
+        invoice_id_table: TableDefinition<(String, String), Invoice>,
+        invoice_btc_address_table: TableDefinition<String, (String, String)>,
+    ) -> Option<Invoice> {
+        let read_tx = self
+            .0
+            .begin_read()
+            .expect("failed to begin read transaction");
+        let invoice_id_table = read_tx
+            .open_table(invoice_id_table)
+            .expect("failed to open invoice id table");
+        let invoice_btc_address_table = read_tx
+            .open_table(invoice_btc_address_table)
+            .expect("failed to open invoice btc address table");
+        let invoice_id = invoice_btc_address_table
+            .get(address.assume_checked().to_string())
+            .expect("failed to get invoice id by address")
+            .map(|a| a.value());
+        invoice_id
+            .map(|id| {
+                invoice_id_table
+                    .get(id)
+                    .expect("failed to get invoice id")
+                    .map(|invoice| invoice.value())
+            })
+            .flatten()
+    }
+
+    pub fn insert_ap_invoice(&self, invoice: &Invoice) {
+        self.insert_invoice(invoice, AP_INVOICE_ID_TABLE, AP_INVOICE_BTC_ADDRESS_TABLE);
+    }
+
+    pub fn get_ap_invoice<S: Into<String>>(&self, seller: S, number: S) -> Option<Invoice> {
+        self.get_invoice((seller.into(), number.into()), AP_INVOICE_ID_TABLE)
+    }
+
+    pub fn get_ap_invoice_by_address(&self, address: Address<NetworkUnchecked>) -> Option<Invoice> {
+        self.get_invoice_by_address(address, AP_INVOICE_ID_TABLE, AP_INVOICE_BTC_ADDRESS_TABLE)
+    }
+
+    pub fn next_ar_invoice_number(&self, date: DateTime<Utc>) -> String {
+        let write_tx = self
+            .0
+            .begin_write()
+            .expect("failed to begin write transaction");
+        let next = {
+            let mut ar_invoice_num_table = write_tx
+                .open_table(AR_INVOICE_NUM_TABLE)
+                .expect("failed to open ar invoice number table for write");
+
+            let year = date.year() as u32;
+            let month = date.month();
+            let current_num = ar_invoice_num_table
+                .get(&(year, month))
+                .expect("failed to get ar invoice number");
+            let next_num = current_num
+                .map(|ar_next_num| ar_next_num.value() + 1)
+                .unwrap_or(1);
+            ar_invoice_num_table
+                .insert(&(year, month), next_num)
+                .expect("failed to insert next ar invoice number");
+            let now = Utc::now();
+            format!(
+                "{}{}-{:02}-{:05}",
+                AR_INVOICE_NUM_PREFIX, year, month, next_num
+            )
+        };
+        write_tx
+            .commit()
+            .expect("failed to commit new ar invoice number");
+        next
+    }
+
+    pub fn insert_ar_invoice(&self, invoice: &Invoice) {
+        self.insert_invoice(invoice, AR_INVOICE_ID_TABLE, AR_INVOICE_BTC_ADDRESS_TABLE);
+    }
+
+    pub fn get_ar_invoice<S: Into<String>>(&self, seller: S, number: S) -> Option<Invoice> {
+        self.get_invoice((seller.into(), number.into()), AR_INVOICE_ID_TABLE)
+    }
+
+    pub fn get_ar_invoice_by_address(&self, address: Address<NetworkUnchecked>) -> Option<Invoice> {
+        self.get_invoice_by_address(address, AR_INVOICE_ID_TABLE, AR_INVOICE_BTC_ADDRESS_TABLE)
     }
 }
 
@@ -174,8 +242,12 @@ impl redb::Value for Invoice {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::invoice::DueDate;
-    use chrono::{DateTime, Utc};
+    use crate::invoice::{DueDate, InvoiceItem, PaymentMethod};
+    use bdk_wallet::bitcoin::Address;
+    use chrono::{TimeDelta, Utc};
+    use rust_decimal::Decimal;
+    use std::ops::Add;
+    use std::str::FromStr;
     use tempfile::NamedTempFile;
 
     #[test]
@@ -186,13 +258,29 @@ mod tests {
             .to_path_buf();
         let db = Database::create(temp_db_file).expect("failed to create database");
         let invoice_db = InvoiceDb::new(&db);
-        let new_invoice = Invoice::new("INV1","seller1", "buyer1", Utc::now(), DueDate::NetDays(10));
-        let (invoice_id, invoice) = invoice_db.new_invoice(new_invoice);
-        dbg!(&invoice_id);
-        dbg!(&invoice);
-        let (invoice_id2, invoice2) = invoice_db.new_invoice(invoice);
-        dbg!(&invoice_id2);
-        dbg!(&invoice2);
+        let address = Address::from_str("tb1q2cafseyjlfmp4z6wj4klwuuxckwp7vddxyjeu4").unwrap();
+        let payment_methods = [PaymentMethod::Bitcoin {
+            percent: Decimal::new(100, 0),
+            address: address.clone(),
+        }];
+        let items = [InvoiceItem::new(
+            Decimal::new(200, 2),
+            "hours",
+            Decimal::new(150000, 2),
+            "Consulting",
+        )];
+        let new_invoice = Invoice::new(
+            "INV-2025-06-00001",
+            "seller1",
+            "buyer1",
+            Utc::now(),
+            DueDate::NetDays(10),
+            payment_methods.into(),
+            items.into(),
+        );
+        invoice_db.insert_ap_invoice(&new_invoice);
+        let invoice_by_address = invoice_db.get_ap_invoice_by_address(address);
+        dbg!(invoice_by_address);
     }
 
     #[test]
@@ -203,19 +291,87 @@ mod tests {
             .to_path_buf();
         let db = Database::create(temp_db_file).expect("failed to create database");
         let invoice_db = InvoiceDb::new(&db);
-        let new_invoice = Invoice::new("INV1","seller1", "buyer1", Utc::now(), DueDate::NetDays(10));
-        let (invoice_id, invoice) = invoice_db.new_invoice(new_invoice);
-        dbg!(&invoice_id);
-        dbg!(&invoice);
-        let get_invoice = invoice_db.get_invoice(invoice_id);
+        let payment_methods = [PaymentMethod::Bitcoin {
+            percent: Decimal::new(100, 0),
+            address: Address::from_str("tb1q2cafseyjlfmp4z6wj4klwuuxckwp7vddxyjeu4").unwrap(),
+        }];
+        let items = [InvoiceItem::new(
+            Decimal::new(200, 2),
+            "hours",
+            Decimal::new(150000, 2),
+            "Consulting",
+        )];
+        let new_invoice = Invoice::new(
+            "INV-2025-06-00001",
+            "seller1",
+            "buyer1",
+            Utc::now(),
+            DueDate::NetDays(10),
+            payment_methods.into(),
+            items.into(),
+        );
+        invoice_db.insert_ap_invoice(&new_invoice);
+        dbg!(&new_invoice);
+        dbg!(&new_invoice.total());
+        let get_invoice = invoice_db.get_ap_invoice("seller1", "INV-2025-06-00001");
         dbg!(&get_invoice);
 
-        let mut updated_invoice = invoice.clone();
+        let mut updated_invoice = new_invoice.clone();
         updated_invoice.set_memo("new updated memo.");
-        let (invoice_id, updated_invoice) = invoice_db.update_invoice(invoice_id, updated_invoice);
-        dbg!(&updated_invoice);
-        let get_updated_invoice = invoice_db.get_invoice(invoice_id);
+        invoice_db.insert_ap_invoice(&updated_invoice);
+        let get_updated_invoice = invoice_db.get_ap_invoice("seller1", "INV-2025-06-00001");
         dbg!(&get_updated_invoice);
         dbg!(&updated_invoice.due_date());
+    }
+
+    #[test]
+    fn test_ap_get_by_invoice_number() {
+        let temp_db_file = NamedTempFile::new()
+            .expect("Failed to create named temp file")
+            .into_temp_path()
+            .to_path_buf();
+        let db = Database::create(temp_db_file).expect("failed to create database");
+        let invoice_db = InvoiceDb::new(&db);
+        let payment_methods = [PaymentMethod::Bitcoin {
+            percent: Decimal::new(100, 0),
+            address: Address::from_str("tb1q2cafseyjlfmp4z6wj4klwuuxckwp7vddxyjeu4").unwrap(),
+        }];
+        let items = [InvoiceItem::new(
+            Decimal::new(200, 2),
+            "hours",
+            Decimal::new(150000, 2),
+            "Consulting",
+        )];
+        let new_invoice = Invoice::new(
+            "INV-2025-06-00001",
+            "seller1",
+            "buyer1",
+            Utc::now(),
+            DueDate::NetDays(10),
+            payment_methods.into(),
+            items.into(),
+        );
+        invoice_db.insert_ap_invoice(&new_invoice);
+        dbg!(&new_invoice);
+        let get_invoice = invoice_db.get_ap_invoice("seller1", "INV-2025-06-00001");
+        dbg!(&get_invoice);
+    }
+
+    #[test]
+    fn test_ar_invoice_num() {
+        let temp_db_file = NamedTempFile::new()
+            .expect("Failed to create named temp file")
+            .into_temp_path()
+            .to_path_buf();
+        let db = Database::create(temp_db_file).expect("failed to create database");
+        let invoice_db = InvoiceDb::new(&db);
+        let ar_1 = invoice_db.next_ar_invoice_number(Utc::now());
+        dbg!(&ar_1);
+        let ar_2 = invoice_db.next_ar_invoice_number(Utc::now());
+        dbg!(&ar_2);
+        let ar_1 = invoice_db.next_ar_invoice_number(Utc::now().add(TimeDelta::weeks(5)));
+        dbg!(&ar_1);
+        let ar_2 = invoice_db.next_ar_invoice_number(Utc::now().add(TimeDelta::weeks(52)));
+        dbg!(&ar_2);
     }
 }

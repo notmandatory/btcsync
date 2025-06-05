@@ -3,27 +3,29 @@
 #![doc = include_str!("../README.md")]
 
 use crate::bitcoin::{TxDetails, TxStatus, TxType};
-use crate::cli::{CliOpts, CliSubCommand};
-use crate::config::Config;
+use crate::cli::{CliOpts, CliSubCommand, InvoiceSubCommand, WalletSubCommand};
+use crate::config::{BankConfig, Config};
 use crate::cost_basis::get_day_open;
 use crate::cost_basis::{
     BtcBuy, CostBasisDb, CostBasisMethod, ExchangeRate, calc_btc_sell_by_lots_average,
     calc_btc_sell_by_lots_in_order,
 };
-use crate::invoice::InvoiceDb;
+use crate::invoice::{DueDate, Invoice, InvoiceDb, PaymentMethod};
 use bdk_bitcoind_rpc::Emitter;
 use bdk_bitcoind_rpc::bitcoincore_rpc::{Auth, Client, RpcApi};
 use bdk_wallet::KeychainKind::{External, Internal};
-use bdk_wallet::bitcoin::Transaction;
+use bdk_wallet::bitcoin::{Address, Transaction};
 use bdk_wallet::chain::{Anchor, ChainPosition, CheckPoint};
 use bdk_wallet::rusqlite::Connection;
-use bdk_wallet::{Balance, PersistedWallet, Wallet};
-use chrono::{TimeZone, Utc};
+use bdk_wallet::{Balance, KeychainKind, PersistedWallet, Wallet};
+use chrono::{DateTime, Local, TimeZone, Utc};
 use clap::Parser;
+use dialoguer::theme::ColorfulTheme;
+use dialoguer::{Confirm, Input, MultiSelect, Select};
 use log::info;
 use redb::Database;
 use rust_decimal::Decimal;
-use rust_decimal::prelude::{FromPrimitive, ToPrimitive};
+use rust_decimal::prelude::{FromPrimitive, ToPrimitive, Zero};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -60,68 +62,265 @@ fn main() {
     let db = Database::create(db_file).expect("failed to create database");
 
     let cost_basis_db = CostBasisDb::new(&db);
-    //let invoice_db = InvoiceDb::new(&db);
-
+    let invoice_db = InvoiceDb::new(&db);
     // sync all wallets at startup
     sync_wallets(&config, data_dir, &mut wallets, &cost_basis_db);
 
     match cli_opts.subcommand {
-        CliSubCommand::Bal => {
-            wallets.iter().for_each(|(name, wallet)| {
-                let day_open_price = get_day_open(
-                    &cost_basis_db,
-                    config.coindesk_apikey(),
-                    config.fiat(name).currency,
-                    Utc::now(),
-                );
-                let balance = wallet.balance().trusted_spendable().to_btc();
-                let fiat_balance = Decimal::from_f64(balance).unwrap() * day_open_price;
-                let currency = config.fiat(name).currency;
-                println!(
-                    "{}: spendable balance is {} BTC @ {} {4:?}/BTC = {} {4:?}",
-                    name,
-                    balance,
-                    day_open_price.round_dp(config.fiat(name).currency.scale()),
-                    fiat_balance.round_dp(config.fiat(name).currency.scale()),
-                    currency
-                );
-            });
-        }
-        CliSubCommand::Txs => {
-            wallets.iter().for_each(|(name, wallet)| {
-                println!("\n{}: {}", name, wallet.balance().trusted_spendable());
-                let mut wallet_txs = wallet.transactions().collect::<Vec<_>>();
-                wallet_txs.sort_by_key(|wallet_tx| wallet_tx.chain_position);
-                wallet_txs.iter().rev().for_each(|wallet_tx| {
-                    let tx_details = TxDetails::new(&wallet, wallet_tx);
-                    match tx_details.tx_type {
-                        TxType::Received(amount) => {
-                            println!(
-                                "{}: Txid {}: RECV {}",
-                                tx_details.tx_status,
-                                short_txid(&tx_details.tx),
-                                amount.display_dynamic()
-                            );
-                        }
-                        TxType::Sent { amount, fee } => {
-                            println!(
-                                "{}: Txid {}: SENT {}",
-                                tx_details.tx_status,
-                                short_txid(&tx_details.tx),
-                                amount.display_dynamic()
-                            );
-                            println!(
-                                "{}: Txid {}: FEE  {}",
-                                tx_details.tx_status,
-                                short_txid(&tx_details.tx),
-                                fee.display_dynamic()
-                            );
-                        }
-                    }
+        CliSubCommand::Wallet(command) => match command {
+            WalletSubCommand::Bal => {
+                wallets.iter().for_each(|(name, wallet)| {
+                    let day_open_price = get_day_open(
+                        &cost_basis_db,
+                        config.coindesk_apikey(),
+                        config.fiat(name).currency,
+                        Utc::now(),
+                    );
+                    let balance = wallet.balance().trusted_spendable().to_btc();
+                    let fiat_balance = Decimal::from_f64(balance).unwrap() * day_open_price;
+                    let currency = config.fiat(name).currency;
+                    println!(
+                        "{}: spendable balance is {} BTC @ {} {4:?}/BTC = {} {4:?}",
+                        name,
+                        balance,
+                        day_open_price.round_dp(config.fiat(name).currency.scale()),
+                        fiat_balance.round_dp(config.fiat(name).currency.scale()),
+                        currency
+                    );
                 });
-            });
-        }
+            }
+            WalletSubCommand::Txs => {
+                wallets.iter().for_each(|(name, wallet)| {
+                    println!("\n{}: {}", name, wallet.balance().trusted_spendable());
+                    let mut wallet_txs = wallet.transactions().collect::<Vec<_>>();
+                    wallet_txs.sort_by_key(|wallet_tx| wallet_tx.chain_position);
+                    wallet_txs.iter().rev().for_each(|wallet_tx| {
+                        let tx_details = TxDetails::new(&wallet, wallet_tx);
+                        match tx_details.tx_type {
+                            TxType::Received(amount) => {
+                                println!(
+                                    "{}: Txid {}: RECV {}",
+                                    tx_details.tx_status,
+                                    short_txid(&tx_details.tx),
+                                    amount.display_dynamic()
+                                );
+                            }
+                            TxType::Sent { amount, fee } => {
+                                println!(
+                                    "{}: Txid {}: SENT {}",
+                                    tx_details.tx_status,
+                                    short_txid(&tx_details.tx),
+                                    amount.display_dynamic()
+                                );
+                                println!(
+                                    "{}: Txid {}: FEE  {}",
+                                    tx_details.tx_status,
+                                    short_txid(&tx_details.tx),
+                                    fee.display_dynamic()
+                                );
+                            }
+                        }
+                    });
+                });
+            }
+        },
+        CliSubCommand::Invoice(command) => match command {
+            InvoiceSubCommand::New => {
+                let invoice = invoice_input(&config, &invoice_db, &mut wallets, data_dir);
+                dbg!(&invoice);
+            }
+            InvoiceSubCommand::Sum => {
+                todo!()
+            }
+            InvoiceSubCommand::Det => {
+                todo!()
+            }
+            InvoiceSubCommand::Imp => {
+                todo!()
+            }
+            InvoiceSubCommand::Exp => {
+                todo!()
+            }
+            InvoiceSubCommand::Pay => {
+                todo!()
+            }
+        },
     }
+}
+
+fn string_input(prompt: &str) -> String {
+    Input::with_theme(&ColorfulTheme::default())
+        .with_prompt(prompt)
+        .interact_text()
+        .expect("invalid input string")
+}
+
+fn string_select_input(prompt: &str, items: &Vec<String>) -> String {
+    let selected = Select::with_theme(&ColorfulTheme::default())
+        .with_prompt(prompt)
+        .items(items)
+        .interact()
+        .expect("invalid input string");
+    items[selected].clone()
+}
+
+fn u32_input(prompt: &str, default: u32, max: u32) -> u32 {
+    Input::with_theme(&ColorfulTheme::default())
+        .with_prompt(prompt)
+        .default(default)
+        .validate_with({
+            move |input: &u32| -> Result<(), &str> {
+                if input <= &max {
+                    Ok(())
+                } else {
+                    Err("Number must be less than or equal to max")
+                }
+            }
+        })
+        .interact_text()
+        .expect("invalid u32 input number")
+}
+
+fn decimal_input(prompt: &str, default: Decimal, max: Decimal) -> Decimal {
+    Input::with_theme(&ColorfulTheme::default())
+        .with_prompt(prompt)
+        .default(default)
+        .validate_with({
+            move |input: &Decimal| -> Result<(), &str> {
+                if input <= &max {
+                    Ok(())
+                } else {
+                    Err("Number must be less than or equal to max")
+                }
+            }
+        })
+        .interact_text()
+        .expect("invalid decimal input number")
+}
+
+fn datetime_input(prompt: &str) -> DateTime<Utc> {
+    Input::with_theme(&ColorfulTheme::default())
+        .with_prompt(prompt)
+        .default(Local::now())
+        .interact_text()
+        .expect("invalid date time")
+        .to_utc()
+}
+
+fn due_date_input(prompt: &str) -> DueDate {
+    let items = &["On Receipt", "Exact Day", "Net Days"];
+    let item = Select::with_theme(&ColorfulTheme::default())
+        .with_prompt(prompt)
+        .items(items)
+        .default(0)
+        .interact()
+        .expect("invalid input due date");
+    match item {
+        0 => DueDate::OnReceipt,
+        1 => {
+            let date_time = datetime_input("Due Date");
+            DueDate::Exact(date_time)
+        }
+        2 => {
+            let days = u32_input("Days", 30, 365);
+            DueDate::NetDays(days)
+        }
+        _ => unreachable!(),
+    }
+}
+
+fn payment_methods_input<F>(
+    prompt: &str,
+    mut next_address_fn: F,
+    bank_config: BankConfig,
+) -> Vec<PaymentMethod>
+where
+    F: FnMut() -> Address,
+{
+    let items = &["bitcoin", "bank wire"];
+    let defaults = &[true, false];
+    let all_selected = MultiSelect::with_theme(&ColorfulTheme::default())
+        .with_prompt(prompt)
+        .items(&items[..])
+        .defaults(&defaults[..])
+        .interact()
+        .expect("invalid payment methods selected");
+    let mut methods = Vec::new();
+    let mut percent_remaining = Decimal::from_f32(100.0).unwrap();
+    let percent_max = Decimal::from_f32(100.0).unwrap();
+
+    if all_selected.contains(&0) {
+        let percent = decimal_input("Bitcoin Percent", percent_remaining, percent_max);
+        percent_remaining -= percent;
+        let address = next_address_fn();
+        methods.push(PaymentMethod::Bitcoin { percent, address });
+    }
+    if all_selected.contains(&1) {
+        let percent = decimal_input("Wire Percent", percent_remaining, percent_max);
+        methods.push(PaymentMethod::Wire {
+            percent,
+            bank_config,
+        })
+    }
+    methods
+}
+
+fn invoice_input(
+    config: &Config,
+    invoice_db: &InvoiceDb,
+    wallets: &mut HashMap<String, PersistedWallet<Connection>>,
+    data_dir: &PathBuf,
+) -> Invoice {
+    let seller = config.nostr().nip05.clone().unwrap();
+    let buyer = string_input("Buyer");
+    let date = datetime_input("Date");
+    let due_date = due_date_input("Due Date");
+
+    let wallet_names = wallets.keys().map(|k| k.to_string()).collect();
+    let wallet_name = string_select_input("Wallet Name", &wallet_names);
+    let mut wallet = wallets.get_mut(&wallet_name).expect("invalid wallet name");
+    let address_fn = || {
+        let address = wallet.reveal_next_address(KeychainKind::External).address;
+        let mut wallet_db = open_sqlite_connection(data_dir, &wallet_name);
+        wallet
+            .persist(&mut wallet_db)
+            .expect("failed to persist wallet");
+        address
+    };
+    let bank_names = config.banks().keys().map(|k| k.to_string()).collect();
+    let bank_name = string_select_input("Bank Name", &bank_names);
+    let bank_config = config.banks().get(&bank_name).expect("invalid bank name");
+    let payment_methods = payment_methods_input("Payment Methods", address_fn, bank_config.clone());
+    let number = invoice_db.next_ar_invoice_number(date);
+    let mut invoice = Invoice::new(
+        number,
+        seller,
+        buyer,
+        date,
+        due_date,
+        payment_methods,
+        Vec::new(),
+    );
+
+    if Confirm::with_theme(&ColorfulTheme::default())
+        .with_prompt("Add PO Number?")
+        .interact()
+        .unwrap()
+    {
+        let po = string_input("PO Number");
+        invoice.set_po_number(po);
+    };
+
+    if Confirm::with_theme(&ColorfulTheme::default())
+        .with_prompt("Add Memo?")
+        .interact()
+        .unwrap()
+    {
+        let memo = string_input("Memo");
+        invoice.set_memo(memo);
+    };
+    invoice_db.insert_ar_invoice(&invoice);
+    invoice
 }
 
 fn short_txid(tx: &Transaction) -> String {

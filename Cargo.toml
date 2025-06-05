@@ -8,10 +8,13 @@ bdk_wallet = { version = "1.2", features = ["rusqlite"]}
 ciborium = "0.2.2"
 clap = { version = "4", features = ["derive", "env"] }
 chrono = { version = "0.4", features = ["serde"] }
+dialoguer = "0.11.0"
 env_logger = "0.11"
-iocraft = "0.7.7"
+#iocraft = "0.7.7"
 log = "0.4"
+nostr-sdk = {  version = "0.42.0", features = ["nip05"] }
 redb = "2"
+ring = "0.17.14"
 rust_decimal = "1"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0.140"

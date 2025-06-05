@@ -97,6 +97,6 @@ remove:
 
 # run with test data
 [group('test')]
-run cmd:
-    cargo run -- -c ./test_data/btcsync.toml -d ./test_data {{cmd}}
+run *args:
+    cargo run -- -c ./test_data/btcsync.toml -d ./test_data {{args}}
 

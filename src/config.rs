@@ -4,7 +4,7 @@
 use crate::cost_basis::{CostBasisMethod, CurrencyCode, ExchangeRateSource};
 use bdk_wallet::bitcoin::Network;
 use bdk_wallet::descriptor::ExtendedDescriptor;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
@@ -18,6 +18,9 @@ pub struct Config {
     /// Coindesk price quote API key
     coindesk_apikey: String,
 
+    /// Nostr
+    nostr: NostrConfig,
+
     /// The bitcoind RPC config
     #[cfg(feature = "rpc")]
     bitcoind_rpc: BitcoindRpcConfig,
@@ -30,6 +33,9 @@ pub struct Config {
 
     /// Specific bitcoin wallet configs
     wallets: HashMap<String, WalletConfig>,
+
+    /// Bank wire configs
+    banks: HashMap<String, BankConfig>,
 }
 
 impl Config {
@@ -46,6 +52,10 @@ impl Config {
 
     pub fn coindesk_apikey(&self) -> &str {
         &self.coindesk_apikey
+    }
+
+    pub fn nostr(&self) -> &NostrConfig {
+        &self.nostr
     }
 
     #[cfg(feature = "rpc")]
@@ -82,6 +92,23 @@ impl Config {
     pub fn wallets(&self) -> &HashMap<String, WalletConfig> {
         &self.wallets
     }
+
+    pub fn banks(&self) -> &HashMap<String, BankConfig> {
+        &self.banks
+    }
+}
+
+/// The nostr client config.
+#[derive(Debug, Deserialize, PartialOrd, Ord, PartialEq, Eq, Clone)]
+pub struct NostrConfig {
+    /// Profile name.
+    pub name: Option<String>,
+    /// Profile display name.
+    pub display_name: Option<String>,
+    /// NIP-05 name.
+    pub nip05: Option<String>,
+    /// Relays.
+    pub relays: Vec<String>,
 }
 
 #[cfg(feature = "rpc")]
@@ -143,6 +170,17 @@ impl WalletConfig {
             vec![self.descriptor.clone()]
         }
     }
+}
+
+/// Bitcoin wallet config, fiat currency and cost basis method and labels.
+#[derive(Debug, Serialize, Deserialize, PartialOrd, Ord, PartialEq, Eq, Clone)]
+pub struct BankConfig {
+    pub name: String,
+    pub address: String,
+    pub routing_number: String,
+    pub swift_bic_code: Option<String>,
+    pub account_holder_name: String,
+    pub account_number: String,
 }
 
 // #[cfg(any(feature = "rpc"))]
