@@ -5,8 +5,10 @@
 ### Prerequisites
 
 1. `bitcoind`
-2. `bitcoin-cli` 
-3. `just`
+2. `bitcoin-cli`
+3. `nostr-rs-relay`
+3. `jq`
+4. `just`
 
 ### Setup regtest bitcoind with `just` commands
 

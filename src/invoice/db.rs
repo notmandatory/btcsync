@@ -156,6 +156,34 @@ impl<'db> InvoiceDb<'db> {
         self.insert_invoice(invoice, AP_INVOICE_ID_TABLE, AP_INVOICE_BTC_ADDRESS_TABLE);
     }
 
+    fn get_invoices(
+        &self,
+        invoice_id_table: TableDefinition<(String, String), Invoice>,
+    ) -> Vec<Invoice> {
+        let read_tx = self
+            .0
+            .begin_read()
+            .expect("failed to begin read transaction");
+        let invoice_id_table = read_tx
+            .open_table(invoice_id_table)
+            .expect("failed to open invoice id table");
+        invoice_id_table
+            .iter()
+            .expect("failed to get ap invoice iter")
+            .map(|res| res.expect("failed to get invoice"))
+            .map(|(key_ag, invoice_ag)| (key_ag.value(), invoice_ag.value()))
+            .map(|((_seller, _number), invoice)| invoice)
+            .collect::<Vec<_>>()
+    }
+
+    pub fn get_ap_invoices(&self) -> Vec<Invoice> {
+        self.get_invoices(AP_INVOICE_ID_TABLE)
+    }
+
+    pub fn get_ar_invoices(&self) -> Vec<Invoice> {
+        self.get_invoices(AR_INVOICE_ID_TABLE)
+    }
+
     pub fn get_ap_invoice<S: Into<String>>(&self, seller: S, number: S) -> Option<Invoice> {
         self.get_invoice((seller.into(), number.into()), AP_INVOICE_ID_TABLE)
     }

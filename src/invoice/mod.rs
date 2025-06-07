@@ -128,6 +128,18 @@ impl Invoice {
     pub fn total(&self) -> Decimal {
         self.items.iter().map(|i| i.unit_price * i.quantity).sum()
     }
+
+    pub fn summary(&self) {
+        println!(
+            "{}, Seller: {}, Buyer:{}, Date:{}, Due Date:{}, Total: {}",
+            self.number,
+            self.seller,
+            self.buyer,
+            self.date.date_naive(),
+            self.due_date().date_naive(),
+            self.total()
+        )
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]

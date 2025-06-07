@@ -10,8 +10,9 @@ use crate::cost_basis::{
     BtcBuy, CostBasisDb, CostBasisMethod, ExchangeRate, calc_btc_sell_by_lots_average,
     calc_btc_sell_by_lots_in_order,
 };
-use crate::invoice::{DueDate, Invoice, InvoiceDb, PaymentMethod};
+use crate::invoice::{DueDate, Invoice, InvoiceDb, InvoiceItem, PaymentMethod};
 use bdk_bitcoind_rpc::Emitter;
+use bdk_bitcoind_rpc::bitcoincore_rpc::bitcoin::key::rand;
 use bdk_bitcoind_rpc::bitcoincore_rpc::{Auth, Client, RpcApi};
 use bdk_wallet::KeychainKind::{External, Internal};
 use bdk_wallet::bitcoin::{Address, Transaction};
@@ -23,13 +24,16 @@ use clap::Parser;
 use dialoguer::theme::ColorfulTheme;
 use dialoguer::{Confirm, Input, MultiSelect, Select};
 use log::info;
+use nostr_sdk::{Url, nostr};
 use redb::Database;
+use ring::hmac::Key;
 use rust_decimal::Decimal;
 use rust_decimal::prelude::{FromPrimitive, ToPrimitive, Zero};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::time::Duration;
 
 mod bill_pay;
 mod bitcoin;
@@ -38,7 +42,8 @@ mod config;
 mod cost_basis;
 mod invoice;
 
-fn main() {
+#[tokio::main]
+async fn main() {
     env_logger::init();
     let cli_opts: CliOpts = CliOpts::parse();
 
@@ -60,11 +65,8 @@ fn main() {
     // setup database file
     info!("database: {}", &db_file.display());
     let db = Database::create(db_file).expect("failed to create database");
-
     let cost_basis_db = CostBasisDb::new(&db);
-    let invoice_db = InvoiceDb::new(&db);
-    // sync all wallets at startup
-    sync_wallets(&config, data_dir, &mut wallets, &cost_basis_db);
+    let invoice_db: InvoiceDb = InvoiceDb::new(&db);
 
     match cli_opts.subcommand {
         CliSubCommand::Wallet(command) => match command {
@@ -88,6 +90,10 @@ fn main() {
                         currency
                     );
                 });
+            }
+            WalletSubCommand::Syn => {
+                // sync all wallets with the blockchain
+                sync_wallets(&config, data_dir, &mut wallets, &cost_basis_db);
             }
             WalletSubCommand::Txs => {
                 wallets.iter().for_each(|(name, wallet)| {
@@ -127,10 +133,18 @@ fn main() {
         CliSubCommand::Invoice(command) => match command {
             InvoiceSubCommand::New => {
                 let invoice = invoice_input(&config, &invoice_db, &mut wallets, data_dir);
-                dbg!(&invoice);
+                invoice_db.insert_ar_invoice(&invoice)
             }
             InvoiceSubCommand::Sum => {
-                todo!()
+                println!("Invoice Summary");
+                println!("== AP invoices ==");
+                for invoice in invoice_db.get_ap_invoices() {
+                    invoice.summary()
+                }
+                println!("\n== AR invoices ==");
+                for invoice in invoice_db.get_ar_invoices() {
+                    invoice.summary()
+                }
             }
             InvoiceSubCommand::Det => {
                 todo!()
@@ -143,6 +157,10 @@ fn main() {
             }
             InvoiceSubCommand::Pay => {
                 todo!()
+            }
+            InvoiceSubCommand::Syn => {
+                // sync invoices with nostr
+                sync_invoices(&config, data_dir, &mut wallets, &invoice_db).await;
             }
         },
     }
@@ -181,16 +199,20 @@ fn u32_input(prompt: &str, default: u32, max: u32) -> u32 {
         .expect("invalid u32 input number")
 }
 
-fn decimal_input(prompt: &str, default: Decimal, max: Decimal) -> Decimal {
+fn decimal_input(prompt: &str, default: Decimal, max: Option<Decimal>) -> Decimal {
     Input::with_theme(&ColorfulTheme::default())
         .with_prompt(prompt)
         .default(default)
         .validate_with({
             move |input: &Decimal| -> Result<(), &str> {
-                if input <= &max {
-                    Ok(())
+                if let Some(max) = max {
+                    if input <= &max {
+                        Ok(())
+                    } else {
+                        Err("Number must be less than or equal to max")
+                    }
                 } else {
-                    Err("Number must be less than or equal to max")
+                    Ok(())
                 }
             }
         })
@@ -250,19 +272,27 @@ where
     let percent_max = Decimal::from_f32(100.0).unwrap();
 
     if all_selected.contains(&0) {
-        let percent = decimal_input("Bitcoin Percent", percent_remaining, percent_max);
+        let percent = decimal_input("Bitcoin Percent", percent_remaining, Some(percent_max));
         percent_remaining -= percent;
         let address = next_address_fn();
         methods.push(PaymentMethod::Bitcoin { percent, address });
     }
     if all_selected.contains(&1) {
-        let percent = decimal_input("Wire Percent", percent_remaining, percent_max);
+        let percent = decimal_input("Wire Percent", percent_remaining, Some(percent_max));
         methods.push(PaymentMethod::Wire {
             percent,
             bank_config,
         })
     }
     methods
+}
+
+fn invoice_item_input() -> InvoiceItem {
+    let quantity = decimal_input("Quantity", Decimal::from_f32(1.0).unwrap(), None);
+    let units = string_input("Units");
+    let unit_price = decimal_input("Unit Price", Decimal::from_f32(1.0).unwrap(), None);
+    let description = string_input("Description");
+    InvoiceItem::new(quantity, units, unit_price, description)
 }
 
 fn invoice_input(
@@ -292,6 +322,16 @@ fn invoice_input(
     let bank_config = config.banks().get(&bank_name).expect("invalid bank name");
     let payment_methods = payment_methods_input("Payment Methods", address_fn, bank_config.clone());
     let number = invoice_db.next_ar_invoice_number(date);
+
+    let mut items = Vec::new();
+    while Confirm::with_theme(&ColorfulTheme::default())
+        .with_prompt("Add Item?")
+        .interact()
+        .unwrap()
+    {
+        items.insert(0, invoice_item_input());
+    }
+
     let mut invoice = Invoice::new(
         number,
         seller,
@@ -299,7 +339,7 @@ fn invoice_input(
         date,
         due_date,
         payment_methods,
-        Vec::new(),
+        items,
     );
 
     if Confirm::with_theme(&ColorfulTheme::default())
@@ -319,7 +359,7 @@ fn invoice_input(
         let memo = string_input("Memo");
         invoice.set_memo(memo);
     };
-    invoice_db.insert_ar_invoice(&invoice);
+
     invoice
 }
 
@@ -496,6 +536,62 @@ fn sync_wallets(
             });
         println!("done");
     })
+}
+
+async fn sync_invoices(
+    config: &Config,
+    data_dir: &PathBuf,
+    wallets: &mut HashMap<String, PersistedWallet<Connection>>,
+    invoice_db: &InvoiceDb<'_>,
+) {
+    let keys1 = nostr::Keys::generate();
+    let keys2 = nostr::Keys::generate();
+
+    let client1 = nostr_sdk::Client::new(keys1);
+    let relays = &config.nostr().relays;
+    for relay in relays {
+        let added = client1.add_relay(relay).await.expect("unable to add relay");
+        assert!(added, "relay not added");
+    }
+    client1.connect().await;
+    let rumor_extra_tags = [nostr_sdk::Tag::custom(
+        nostr_sdk::TagKind::Custom("invoices".into()),
+        ["foo@foo.com:INV-10001", "foo@foo.com:INV-10002"],
+    )];
+    client1
+        .send_private_msg(keys2.public_key, "test message", rumor_extra_tags)
+        .await
+        .expect("unable to send private msg");
+
+    let client2 = nostr_sdk::Client::new(keys2.clone());
+
+    for relay in relays {
+        let added = client2.add_relay(relay).await.expect("unable to add relay");
+        assert!(added, "relay not added");
+    }
+    client2.connect().await;
+    let gift_wrap_filter = nostr_sdk::Filter::new()
+        .pubkey(keys2.public_key())
+        .kind(nostr_sdk::Kind::GiftWrap);
+
+    let events = client2
+        .fetch_events(gift_wrap_filter, Duration::from_secs(60))
+        .await
+        .expect("unable to fetch events");
+
+    for event in events {
+        event.verify().expect("unable to verify event");
+        //dbg!(&event);
+        match client2.unwrap_gift_wrap(&event).await {
+            Ok(nostr_sdk::prelude::UnwrappedGift { rumor, sender }) => {
+                dbg!(sender);
+                dbg!(rumor);
+            }
+            Err(e) => {
+                dbg!(e);
+            }
+        }
+    }
 }
 
 fn open_sqlite_connection(data_dir: &PathBuf, name: &str) -> Connection {

@@ -32,16 +32,19 @@ pub struct CostBasisDb<'db>(&'db Database);
 impl<'db> CostBasisDb<'db> {
     pub fn new(db: &'db Database) -> Self {
         let write_tx = db.begin_write().expect("failed to begin write transaction");
-        // init empty tables so lookups don't fail
-        write_tx
-            .open_table(DAY_OPEN_TABLE)
-            .expect("failed to open day open table for write");
-        write_tx
-            .open_table(BTC_BUY_REF_TABLE)
-            .expect("failed to open btc buy ref table for write");
-        write_tx
-            .open_table(BTC_SELL_REF_TABLE)
-            .expect("failed to open btc sell ref table for write");
+        {
+            // init empty tables so lookups don't fail
+            write_tx
+                .open_table(DAY_OPEN_TABLE)
+                .expect("failed to open day open table for write");
+            write_tx
+                .open_table(BTC_BUY_REF_TABLE)
+                .expect("failed to open btc buy ref table for write");
+            write_tx
+                .open_table(BTC_SELL_REF_TABLE)
+                .expect("failed to open btc sell ref table for write");
+        }
+        write_tx.commit().expect("failed to commit transaction");
         CostBasisDb(db)
     }
 
