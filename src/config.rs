@@ -101,12 +101,6 @@ impl Config {
 /// The nostr client config.
 #[derive(Debug, Deserialize, PartialOrd, Ord, PartialEq, Eq, Clone)]
 pub struct NostrConfig {
-    /// Profile name.
-    pub name: Option<String>,
-    /// Profile display name.
-    pub display_name: Option<String>,
-    /// NIP-05 name.
-    pub nip05: Option<String>,
     /// Relays.
     pub relays: Vec<String>,
 }

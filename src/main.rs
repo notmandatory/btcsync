@@ -3,7 +3,7 @@
 #![doc = include_str!("../README.md")]
 
 use crate::bitcoin::{TxDetails, TxStatus, TxType};
-use crate::cli::{CliOpts, CliSubCommand, InvoiceSubCommand, WalletSubCommand};
+use crate::cli::{CliOpts, CliSubCommand, ContactSubCommand, InvoiceSubCommand, WalletSubCommand};
 use crate::config::{BankConfig, Config};
 use crate::cost_basis::get_day_open;
 use crate::cost_basis::{
@@ -22,23 +22,28 @@ use bdk_wallet::{Balance, KeychainKind, PersistedWallet, Wallet};
 use chrono::{DateTime, Local, TimeZone, Utc};
 use clap::Parser;
 use dialoguer::theme::ColorfulTheme;
-use dialoguer::{Confirm, Input, MultiSelect, Select};
+use dialoguer::{Confirm, FuzzySelect, Input, MultiSelect, Password, Select};
 use log::info;
-use nostr_sdk::{Url, nostr};
+use nostr_sdk::{Url, nostr, ToBech32};
 use redb::Database;
 use ring::hmac::Key;
 use rust_decimal::Decimal;
 use rust_decimal::prelude::{FromPrimitive, ToPrimitive, Zero};
 use std::collections::HashMap;
+use std::fmt::{write, Display, Formatter};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::Duration;
+use nostr_sdk::prelude::encrypt;
+use crate::contact::{encrypt_nsec, Contact, ContactName};
+use crate::contact::db::ContactDb;
 
 mod bill_pay;
 mod bitcoin;
 mod cli;
 mod config;
+mod contact;
 mod cost_basis;
 mod invoice;
 
@@ -65,10 +70,77 @@ async fn main() {
     // setup database file
     info!("database: {}", &db_file.display());
     let db = Database::create(db_file).expect("failed to create database");
+    let contact_db = ContactDb::new(&db);
     let cost_basis_db = CostBasisDb::new(&db);
     let invoice_db: InvoiceDb = InvoiceDb::new(&db);
 
+    // find my identities
+    let identities = contact_db.get_identities();
+    if identities.is_empty() {
+        let (keys, password, contact) = new_identity_input();
+        println!("{}: {}", contact.name(), contact.npub().to_bech32().expect("failed to convert npub to bech32"));
+        if Confirm::with_theme(&ColorfulTheme::default())
+            .with_prompt("Add new identity?")
+            .interact()
+            .unwrap() {
+            contact_db.insert_identity(keys.secret_key(), &password, &contact);
+        } else {
+            panic!("Failed to add identity");
+        }
+    }
+
     match cli_opts.subcommand {
+        CliSubCommand::Contact(command) => match command {
+            ContactSubCommand::Det => {
+                todo!()
+            }
+            ContactSubCommand::New => {
+                let contact = new_contact_input();
+                contact_db.insert_contact(&contact);
+            }
+            ContactSubCommand::Sum => {
+                println!("Contact Summary");
+                for contact in contact_db.get_contacts() {
+                    contact.summary()
+                }
+            }
+            ContactSubCommand::Syn => {
+                todo!()
+            }
+        }
+        CliSubCommand::Invoice(command) => match command {
+            InvoiceSubCommand::New => {
+                let invoice = invoice_input(&config, &contact_db, &invoice_db, &mut wallets, data_dir);
+                invoice_db.insert_ar_invoice(&invoice)
+            }
+            InvoiceSubCommand::Sum => {
+                println!("Invoice Summary");
+                println!("== AP invoices ==");
+                for invoice in invoice_db.get_ap_invoices() {
+                    invoice.summary()
+                }
+                println!("\n== AR invoices ==");
+                for invoice in invoice_db.get_ar_invoices() {
+                    invoice.summary()
+                }
+            }
+            InvoiceSubCommand::Det => {
+                todo!()
+            }
+            InvoiceSubCommand::Imp => {
+                todo!()
+            }
+            InvoiceSubCommand::Exp => {
+                todo!()
+            }
+            InvoiceSubCommand::Pay => {
+                todo!()
+            }
+            InvoiceSubCommand::Syn => {
+                // sync invoices with nostr
+                sync_invoices(&config, data_dir, &mut wallets, &invoice_db).await;
+            }
+        },
         CliSubCommand::Wallet(command) => match command {
             WalletSubCommand::Bal => {
                 wallets.iter().for_each(|(name, wallet)| {
@@ -130,39 +202,6 @@ async fn main() {
                 });
             }
         },
-        CliSubCommand::Invoice(command) => match command {
-            InvoiceSubCommand::New => {
-                let invoice = invoice_input(&config, &invoice_db, &mut wallets, data_dir);
-                invoice_db.insert_ar_invoice(&invoice)
-            }
-            InvoiceSubCommand::Sum => {
-                println!("Invoice Summary");
-                println!("== AP invoices ==");
-                for invoice in invoice_db.get_ap_invoices() {
-                    invoice.summary()
-                }
-                println!("\n== AR invoices ==");
-                for invoice in invoice_db.get_ar_invoices() {
-                    invoice.summary()
-                }
-            }
-            InvoiceSubCommand::Det => {
-                todo!()
-            }
-            InvoiceSubCommand::Imp => {
-                todo!()
-            }
-            InvoiceSubCommand::Exp => {
-                todo!()
-            }
-            InvoiceSubCommand::Pay => {
-                todo!()
-            }
-            InvoiceSubCommand::Syn => {
-                // sync invoices with nostr
-                sync_invoices(&config, data_dir, &mut wallets, &invoice_db).await;
-            }
-        },
     }
 }
 
@@ -170,6 +209,14 @@ fn string_input(prompt: &str) -> String {
     Input::with_theme(&ColorfulTheme::default())
         .with_prompt(prompt)
         .interact_text()
+        .expect("invalid input string")
+}
+
+fn password_input(prompt: &str) -> String {
+    // TODO validate strong password
+    Password::with_theme(&ColorfulTheme::default())
+        .with_prompt(prompt)
+        .interact()
         .expect("invalid input string")
 }
 
@@ -251,6 +298,37 @@ fn due_date_input(prompt: &str) -> DueDate {
     }
 }
 
+fn new_identity_input() -> (nostr_sdk::Keys, String, Contact) {
+    let items = &["Create", "Import"];
+    let item = Select::with_theme(&ColorfulTheme::default())
+        .with_prompt("Missing nostr identity")
+        .items(items)
+        .default(0)
+        .interact()
+        .expect("invalid input due date");
+    let keys = match item {
+        0 => {
+            nostr_sdk::Keys::generate()
+        },
+        1 => {
+            let nsec = string_input("nsec");
+            nostr_sdk::Keys::parse(&nsec).expect("invalid nsec")
+        }
+        _ => unreachable!(),
+    };
+    let name = string_input("Name");
+    let contact = Contact::new(keys.public_key, name);
+    let password = password_input("Password");
+    (keys, password, contact)
+}
+
+fn new_contact_input() -> Contact {
+    let npub = string_input("Npub");
+    let npub = nostr_sdk::PublicKey::parse(&npub).expect("invalid npub");
+    let name = string_input("Name");
+    Contact::new(npub, name)
+}
+
 fn payment_methods_input<F>(
     prompt: &str,
     mut next_address_fn: F,
@@ -297,12 +375,13 @@ fn invoice_item_input() -> InvoiceItem {
 
 fn invoice_input(
     config: &Config,
+    contact_db: &ContactDb,
     invoice_db: &InvoiceDb,
     wallets: &mut HashMap<String, PersistedWallet<Connection>>,
     data_dir: &PathBuf,
 ) -> Invoice {
-    let seller = config.nostr().nip05.clone().unwrap();
-    let buyer = string_input("Buyer");
+    let seller = identity_input("Seller", contact_db);
+    let buyer = contact_input("Buyer", contact_db);
     let date = datetime_input("Date");
     let due_date = due_date_input("Due Date");
 
@@ -334,8 +413,8 @@ fn invoice_input(
 
     let mut invoice = Invoice::new(
         number,
-        seller,
-        buyer,
+        seller.npub(),
+        buyer.npub(),
         date,
         due_date,
         payment_methods,
@@ -361,6 +440,35 @@ fn invoice_input(
     };
 
     invoice
+}
+
+fn identity_input(prompt: &str, contact_db: &ContactDb) -> Contact {
+    let identities = contact_db.get_identities();
+    let selections = identities.into_iter().map(|c| ContactName(c)).collect::<Vec<_>>();
+    let selection = Select::with_theme(&ColorfulTheme::default())
+        .with_prompt(prompt)
+        .default(0)
+        .items(&selections[..])
+        .interact()
+        .unwrap();
+
+    println!("Identity selected: {:?}", selections[selection]);
+    selections[selection].0.clone()
+}
+
+fn contact_input(prompt: &str, contact_db: &ContactDb) -> Contact {
+    let identities = contact_db.get_identities();
+    let mut contacts = contact_db.get_contacts();
+    contacts.retain(|c| !identities.contains(c));
+    let selections = contacts.into_iter().map(|c| ContactName(c)).collect::<Vec<_>>();
+    let selection = FuzzySelect::with_theme(&ColorfulTheme::default())
+        .with_prompt(prompt)
+        .items(&selections[..])
+        .interact()
+        .unwrap();
+
+    println!("Contact selected: {:?}", selections[selection]);
+    selections[selection].0.clone()
 }
 
 fn short_txid(tx: &Transaction) -> String {

@@ -10,7 +10,7 @@ use rust_decimal::Decimal;
 use rust_decimal::prelude::Zero;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::ops::Add;
-
+use nostr_sdk::PublicKey;
 use crate::config::BankConfig;
 pub use db::*;
 
@@ -18,14 +18,14 @@ pub use db::*;
 /// services provided, their quantities, prices, and the total amount due for payment. It
 /// typically includes payment terms, the seller's and buyer's contact information, and an
 /// invoice number for reference.
-#[derive(Debug, Default, Serialize, Deserialize, PartialEq, Eq, Clone)]
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]
 pub struct Invoice {
     // seller invoice number
     number: String,
     // the entity selling goods or services
-    seller: String,
+    seller: PublicKey,
     // the entity buying goods or services
-    buyer: String,
+    buyer: PublicKey,
     // buyer's po number
     po_number: Option<String>,
     // memo to the buyer
@@ -51,24 +51,25 @@ pub enum DueDate {
 impl Invoice {
     pub fn new<S: Into<String>>(
         number: S,
-        seller: S,
-        buyer: S,
+        seller: PublicKey,
+        buyer: PublicKey,
         date: DateTime<Utc>,
         due_date: DueDate,
         payment_methods: Vec<PaymentMethod>,
         items: Vec<InvoiceItem>,
     ) -> Self {
-        let mut invoice = Invoice {
+        Invoice {
             number: number.into(),
-            seller: seller.into(),
-            buyer: buyer.into(),
+            seller,
+            buyer,
+            po_number: None,
+            memo: None,
             date,
             due_date,
+            payment_methods,
             items,
-            ..Default::default()
-        };
-        invoice.set_payment_methods(payment_methods);
-        invoice
+
+        }
     }
 
     pub fn set_number(&mut self, number: String) {

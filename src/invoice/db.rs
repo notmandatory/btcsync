@@ -3,30 +3,35 @@
 
 use crate::invoice::Invoice;
 use bdk_wallet::bitcoin::Address;
-use bdk_wallet::bitcoin::address::NetworkUnchecked;
 use chrono::{DateTime, Datelike, Utc};
-use redb::{Database, ReadableTable, TableDefinition, WriteTransaction};
+use nostr_sdk::PublicKey;
+use redb::{Database, ReadableTable, TableDefinition};
+use crate::contact::db::NPubBytes;
 
 // seller, number -> invoice
-const AP_INVOICE_ID_TABLE: TableDefinition<(String, String), Invoice> =
+const AP_INVOICE_ID_TABLE: TableDefinition<(NPubBytes, String), Invoice> =
     TableDefinition::new("ap_invoice_id_table");
 
 // address -> seller, number
-const AP_INVOICE_BTC_ADDRESS_TABLE: TableDefinition<String, (String, String)> =
+const AP_INVOICE_BTC_ADDRESS_TABLE: TableDefinition<String, (NPubBytes, String)> =
     TableDefinition::new("ap_invoice_btc_address_table");
 
 const AR_INVOICE_NUM_PREFIX: &str = "INV-";
+
+// year, month -> number
+const NOSTR_KEY_TABLE: TableDefinition<(u32, u32), u32> =
+    TableDefinition::new("ar_invoice_num_table");
 
 // year, month -> number
 const AR_INVOICE_NUM_TABLE: TableDefinition<(u32, u32), u32> =
     TableDefinition::new("ar_invoice_num_table");
 
 // seller, number -> invoice
-const AR_INVOICE_ID_TABLE: TableDefinition<(String, String), Invoice> =
+const AR_INVOICE_ID_TABLE: TableDefinition<(NPubBytes, String), Invoice> =
     TableDefinition::new("ar_invoice_id_table");
 
 // address -> seller, number
-const AR_INVOICE_BTC_ADDRESS_TABLE: TableDefinition<String, (String, String)> =
+const AR_INVOICE_BTC_ADDRESS_TABLE: TableDefinition<String, (NPubBytes, String)> =
     TableDefinition::new("ar_invoice_btc_address_table");
 
 pub struct InvoiceDb<'db>(&'db Database);
@@ -61,15 +66,15 @@ impl<'db> InvoiceDb<'db> {
     fn insert_invoice(
         &self,
         invoice: &Invoice,
-        invoice_id_table: TableDefinition<(String, String), Invoice>,
-        invoice_btc_address_table: TableDefinition<String, (String, String)>,
+        invoice_id_table: TableDefinition<(NPubBytes, String), Invoice>,
+        invoice_btc_address_table: TableDefinition<String, (NPubBytes, String)>,
     ) {
         let write_tx = self
             .0
             .begin_write()
             .expect("failed to begin write transaction");
         {
-            let invoice_id = (invoice.seller.clone(), invoice.number.clone());
+            let invoice_id = (invoice.seller.to_bytes(), invoice.number.clone());
             let mut invoice_id_table = write_tx
                 .open_table(invoice_id_table)
                 .expect("failed to open invoice id table");
@@ -106,8 +111,8 @@ impl<'db> InvoiceDb<'db> {
 
     fn get_invoice(
         &self,
-        invoice_id: (String, String),
-        invoice_id_table: TableDefinition<(String, String), Invoice>,
+        invoice_id: (NPubBytes, String),
+        invoice_id_table: TableDefinition<(NPubBytes, String), Invoice>,
     ) -> Option<Invoice> {
         let read_tx = self
             .0
@@ -124,9 +129,9 @@ impl<'db> InvoiceDb<'db> {
 
     fn get_invoice_by_address(
         &self,
-        address: Address<NetworkUnchecked>,
-        invoice_id_table: TableDefinition<(String, String), Invoice>,
-        invoice_btc_address_table: TableDefinition<String, (String, String)>,
+        address: Address,
+        invoice_id_table: TableDefinition<(NPubBytes, String), Invoice>,
+        invoice_btc_address_table: TableDefinition<String, (NPubBytes, String)>,
     ) -> Option<Invoice> {
         let read_tx = self
             .0
@@ -139,7 +144,7 @@ impl<'db> InvoiceDb<'db> {
             .open_table(invoice_btc_address_table)
             .expect("failed to open invoice btc address table");
         let invoice_id = invoice_btc_address_table
-            .get(address.assume_checked().to_string())
+            .get(address.to_string())
             .expect("failed to get invoice id by address")
             .map(|a| a.value());
         invoice_id
@@ -158,7 +163,7 @@ impl<'db> InvoiceDb<'db> {
 
     fn get_invoices(
         &self,
-        invoice_id_table: TableDefinition<(String, String), Invoice>,
+        invoice_id_table: TableDefinition<(NPubBytes, String), Invoice>,
     ) -> Vec<Invoice> {
         let read_tx = self
             .0
@@ -184,11 +189,11 @@ impl<'db> InvoiceDb<'db> {
         self.get_invoices(AR_INVOICE_ID_TABLE)
     }
 
-    pub fn get_ap_invoice<S: Into<String>>(&self, seller: S, number: S) -> Option<Invoice> {
-        self.get_invoice((seller.into(), number.into()), AP_INVOICE_ID_TABLE)
+    pub fn get_ap_invoice<S: Into<String>>(&self, seller: PublicKey, number: S) -> Option<Invoice> {
+        self.get_invoice((seller.to_bytes(), number.into()), AP_INVOICE_ID_TABLE)
     }
 
-    pub fn get_ap_invoice_by_address(&self, address: Address<NetworkUnchecked>) -> Option<Invoice> {
+    pub fn get_ap_invoice_by_address(&self, address: Address) -> Option<Invoice> {
         self.get_invoice_by_address(address, AP_INVOICE_ID_TABLE, AP_INVOICE_BTC_ADDRESS_TABLE)
     }
 
@@ -229,11 +234,11 @@ impl<'db> InvoiceDb<'db> {
         self.insert_invoice(invoice, AR_INVOICE_ID_TABLE, AR_INVOICE_BTC_ADDRESS_TABLE);
     }
 
-    pub fn get_ar_invoice<S: Into<String>>(&self, seller: S, number: S) -> Option<Invoice> {
-        self.get_invoice((seller.into(), number.into()), AR_INVOICE_ID_TABLE)
+    pub fn get_ar_invoice<S: Into<String>>(&self, seller: PublicKey, number: S) -> Option<Invoice> {
+        self.get_invoice((seller.to_bytes(), number.into()), AR_INVOICE_ID_TABLE)
     }
 
-    pub fn get_ar_invoice_by_address(&self, address: Address<NetworkUnchecked>) -> Option<Invoice> {
+    pub fn get_ar_invoice_by_address(&self, address: Address) -> Option<Invoice> {
         self.get_invoice_by_address(address, AR_INVOICE_ID_TABLE, AR_INVOICE_BTC_ADDRESS_TABLE)
     }
 }
@@ -276,6 +281,7 @@ mod tests {
     use rust_decimal::Decimal;
     use std::ops::Add;
     use std::str::FromStr;
+    use nostr_sdk::Keys;
     use tempfile::NamedTempFile;
 
     #[test]
@@ -286,7 +292,9 @@ mod tests {
             .to_path_buf();
         let db = Database::create(temp_db_file).expect("failed to create database");
         let invoice_db = InvoiceDb::new(&db);
-        let address = Address::from_str("tb1q2cafseyjlfmp4z6wj4klwuuxckwp7vddxyjeu4").unwrap();
+        let address = Address::from_str("tb1q2cafseyjlfmp4z6wj4klwuuxckwp7vddxyjeu4")
+            .unwrap()
+            .assume_checked();
         let payment_methods = [PaymentMethod::Bitcoin {
             percent: Decimal::new(100, 0),
             address: address.clone(),
@@ -297,10 +305,12 @@ mod tests {
             Decimal::new(150000, 2),
             "Consulting",
         )];
+        let seller_keys = Keys::generate();
+        let buyer_keys = Keys::generate();
         let new_invoice = Invoice::new(
             "INV-2025-06-00001",
-            "seller1",
-            "buyer1",
+            seller_keys.public_key,
+            buyer_keys.public_key,
             Utc::now(),
             DueDate::NetDays(10),
             payment_methods.into(),
@@ -321,7 +331,9 @@ mod tests {
         let invoice_db = InvoiceDb::new(&db);
         let payment_methods = [PaymentMethod::Bitcoin {
             percent: Decimal::new(100, 0),
-            address: Address::from_str("tb1q2cafseyjlfmp4z6wj4klwuuxckwp7vddxyjeu4").unwrap(),
+            address: Address::from_str("tb1q2cafseyjlfmp4z6wj4klwuuxckwp7vddxyjeu4")
+                .unwrap()
+                .assume_checked(),
         }];
         let items = [InvoiceItem::new(
             Decimal::new(200, 2),
@@ -329,10 +341,12 @@ mod tests {
             Decimal::new(150000, 2),
             "Consulting",
         )];
+        let seller_keys = Keys::generate();
+        let buyer_keys = Keys::generate();
         let new_invoice = Invoice::new(
             "INV-2025-06-00001",
-            "seller1",
-            "buyer1",
+            seller_keys.public_key,
+            buyer_keys.public_key,
             Utc::now(),
             DueDate::NetDays(10),
             payment_methods.into(),
@@ -341,13 +355,15 @@ mod tests {
         invoice_db.insert_ap_invoice(&new_invoice);
         dbg!(&new_invoice);
         dbg!(&new_invoice.total());
-        let get_invoice = invoice_db.get_ap_invoice("seller1", "INV-2025-06-00001");
+        let seller_keys = Keys::generate();
+
+        let get_invoice = invoice_db.get_ap_invoice(seller_keys.public_key, "INV-2025-06-00001");
         dbg!(&get_invoice);
 
         let mut updated_invoice = new_invoice.clone();
         updated_invoice.set_memo("new updated memo.");
         invoice_db.insert_ap_invoice(&updated_invoice);
-        let get_updated_invoice = invoice_db.get_ap_invoice("seller1", "INV-2025-06-00001");
+        let get_updated_invoice = invoice_db.get_ap_invoice(seller_keys.public_key, "INV-2025-06-00001");
         dbg!(&get_updated_invoice);
         dbg!(&updated_invoice.due_date());
     }
@@ -362,7 +378,9 @@ mod tests {
         let invoice_db = InvoiceDb::new(&db);
         let payment_methods = [PaymentMethod::Bitcoin {
             percent: Decimal::new(100, 0),
-            address: Address::from_str("tb1q2cafseyjlfmp4z6wj4klwuuxckwp7vddxyjeu4").unwrap(),
+            address: Address::from_str("tb1q2cafseyjlfmp4z6wj4klwuuxckwp7vddxyjeu4")
+                .unwrap()
+                .assume_checked(),
         }];
         let items = [InvoiceItem::new(
             Decimal::new(200, 2),
@@ -370,10 +388,12 @@ mod tests {
             Decimal::new(150000, 2),
             "Consulting",
         )];
+        let seller_keys = Keys::generate();
+        let buyer_keys = Keys::generate();
         let new_invoice = Invoice::new(
             "INV-2025-06-00001",
-            "seller1",
-            "buyer1",
+            seller_keys.public_key,
+            buyer_keys.public_key,
             Utc::now(),
             DueDate::NetDays(10),
             payment_methods.into(),
@@ -381,7 +401,7 @@ mod tests {
         );
         invoice_db.insert_ap_invoice(&new_invoice);
         dbg!(&new_invoice);
-        let get_invoice = invoice_db.get_ap_invoice("seller1", "INV-2025-06-00001");
+        let get_invoice = invoice_db.get_ap_invoice(seller_keys.public_key, "INV-2025-06-00001");
         dbg!(&get_invoice);
     }
 

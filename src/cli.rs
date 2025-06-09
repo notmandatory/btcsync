@@ -33,24 +33,29 @@ pub struct CliOpts {
 #[derive(Debug, Subcommand, Clone, PartialEq)]
 #[command(rename_all = "snake")]
 pub enum CliSubCommand {
-    /// Wallet sub-commands
+    /// Contact sub-commands
     #[command(subcommand)]
-    Wallet(WalletSubCommand),
+    Contact(ContactSubCommand),
     /// Invoice sub-commands
     #[command(subcommand)]
     Invoice(InvoiceSubCommand),
+    /// Wallet sub-commands
+    #[command(subcommand)]
+    Wallet(WalletSubCommand),
 }
 
-/// Wallet sub-commands.
+/// Contact sub-commands.
 #[derive(Debug, Subcommand, Clone, PartialEq)]
 #[command(rename_all = "snake")]
-pub enum WalletSubCommand {
-    /// Get wallet balances
-    Bal,
-    /// Sync wallets with blockchain
+pub enum ContactSubCommand {
+    /// Get details for a contact
+    Det,
+    /// Add a new contact
+    New,
+    /// Get summary list of contacts
+    Sum,
+    /// Sync contacts with nostr relays
     Syn,
-    /// Get wallet transactions
-    Txs,
 }
 
 /// Invoice sub-commands.
@@ -69,6 +74,18 @@ pub enum InvoiceSubCommand {
     Pay,
     /// Get summary list of invoices
     Sum,
-    /// Sync invoices with nostr servers
+    /// Sync invoices with nostr relays
     Syn,
+}
+
+/// Wallet sub-commands.
+#[derive(Debug, Subcommand, Clone, PartialEq)]
+#[command(rename_all = "snake")]
+pub enum WalletSubCommand {
+    /// Get wallet balances
+    Bal,
+    /// Sync wallets with blockchain
+    Syn,
+    /// Get wallet transactions
+    Txs,
 }

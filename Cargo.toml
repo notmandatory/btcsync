@@ -8,7 +8,7 @@ bdk_wallet = { version = "1.2", features = ["rusqlite"]}
 ciborium = "0.2.2"
 clap = { version = "4", features = ["derive", "env"] }
 chrono = { version = "0.4", features = ["serde"] }
-dialoguer = "0.11.0"
+dialoguer = {  version = "0.11.0", features = ["fuzzy-select"] }
 env_logger = "0.11"
 #iocraft = "0.7.7"
 log = "0.4"
@@ -23,6 +23,12 @@ thiserror = "2"
 tokio = "1.45.1"
 toml = "0.8"
 ureq = { version = "3", features = ["json"]}
+
+# for nsec password encryption
+aes-gcm-siv = "0.11"
+pbkdf2 = "0.12.2"
+sha2 = "0.10"
+hmac = "0.12"
 
 # optional features
 bdk_bitcoind_rpc = { version = "0.18", optional = true }
