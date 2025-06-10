@@ -3,16 +3,16 @@
 
 mod db;
 
+use crate::config::BankConfig;
 use bdk_wallet::bitcoin::Address;
 use bdk_wallet::bitcoin::address::{NetworkChecked, NetworkUnchecked};
 use chrono::{DateTime, TimeDelta, Utc};
+pub use db::*;
+use nostr_sdk::{PublicKey, ToBech32};
 use rust_decimal::Decimal;
 use rust_decimal::prelude::Zero;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::ops::Add;
-use nostr_sdk::PublicKey;
-use crate::config::BankConfig;
-pub use db::*;
 
 /// An invoice is a formal document issued by a seller to a buyer, detailing the products or
 /// services provided, their quantities, prices, and the total amount due for payment. It
@@ -68,8 +68,11 @@ impl Invoice {
             due_date,
             payment_methods,
             items,
-
         }
+    }
+
+    pub fn number(&self) -> &str {
+        &self.number
     }
 
     pub fn set_number(&mut self, number: String) {
@@ -108,6 +111,14 @@ impl Invoice {
         self.memo = Some(memo.into());
     }
 
+    pub fn seller(&self) -> PublicKey {
+        self.seller
+    }
+
+    pub fn buyer(&self) -> PublicKey {
+        self.buyer
+    }
+
     pub fn addresses(&self) -> Vec<Address> {
         self.payment_methods
             .iter()
@@ -134,8 +145,8 @@ impl Invoice {
         println!(
             "{}, Seller: {}, Buyer:{}, Date:{}, Due Date:{}, Total: {}",
             self.number,
-            self.seller,
-            self.buyer,
+            self.seller.to_bech32().unwrap(),
+            self.buyer.to_bech32().unwrap(),
             self.date.date_naive(),
             self.due_date().date_naive(),
             self.total()

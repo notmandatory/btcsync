@@ -1,12 +1,12 @@
 // Copyright (c) 2025 BTCSync Contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+use crate::contact::db::NPubBytes;
 use crate::invoice::Invoice;
 use bdk_wallet::bitcoin::Address;
 use chrono::{DateTime, Datelike, Utc};
 use nostr_sdk::PublicKey;
 use redb::{Database, ReadableTable, TableDefinition};
-use crate::contact::db::NPubBytes;
 
 // seller, number -> invoice
 const AP_INVOICE_ID_TABLE: TableDefinition<(NPubBytes, String), Invoice> =
@@ -278,10 +278,10 @@ mod tests {
     use crate::invoice::{DueDate, InvoiceItem, PaymentMethod};
     use bdk_wallet::bitcoin::Address;
     use chrono::{TimeDelta, Utc};
+    use nostr_sdk::Keys;
     use rust_decimal::Decimal;
     use std::ops::Add;
     use std::str::FromStr;
-    use nostr_sdk::Keys;
     use tempfile::NamedTempFile;
 
     #[test]
@@ -363,7 +363,8 @@ mod tests {
         let mut updated_invoice = new_invoice.clone();
         updated_invoice.set_memo("new updated memo.");
         invoice_db.insert_ap_invoice(&updated_invoice);
-        let get_updated_invoice = invoice_db.get_ap_invoice(seller_keys.public_key, "INV-2025-06-00001");
+        let get_updated_invoice =
+            invoice_db.get_ap_invoice(seller_keys.public_key, "INV-2025-06-00001");
         dbg!(&get_updated_invoice);
         dbg!(&updated_invoice.due_date());
     }

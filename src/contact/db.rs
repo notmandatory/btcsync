@@ -1,9 +1,9 @@
 // Copyright (c) 2025 BTCSync Contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use super::{decrypt_nsec, encrypt_nsec, Contact};
-use nostr_sdk::SecretKey;
+use super::{Contact, decrypt_nsec, encrypt_nsec};
 use nostr_sdk::PublicKey;
+use nostr_sdk::SecretKey;
 use redb::{Database, ReadableTable, TableDefinition, Value};
 
 pub type NPubBytes = [u8; 32];
@@ -39,8 +39,12 @@ impl<'db> ContactDb<'db> {
             .begin_write()
             .expect("failed to create write transaction");
         {
-        let mut contact_table = write_tx.open_table(CONTACT_NPUB_TABLE).expect("failed to open contact npub table");
-            contact_table.insert(&contact.npub.to_bytes(), contact).expect("failed to insert contact into contact table");
+            let mut contact_table = write_tx
+                .open_table(CONTACT_NPUB_TABLE)
+                .expect("failed to open contact npub table");
+            contact_table
+                .insert(&contact.npub.to_bytes(), contact)
+                .expect("failed to insert contact into contact table");
         }
         write_tx.commit().expect("failed to commit transaction");
     }
@@ -51,15 +55,21 @@ impl<'db> ContactDb<'db> {
             .begin_write()
             .expect("failed to create write transaction");
         {
-        let mut identity_table = write_tx
-            .open_table(IDENTITY_NSEC_NPUB_TABLE)
-            .expect("failed to open identities nsec npub table");
+            let mut identity_table = write_tx
+                .open_table(IDENTITY_NSEC_NPUB_TABLE)
+                .expect("failed to open identities nsec npub table");
 
             let enc_nsec = encrypt_nsec(&nsec, password);
-            identity_table.insert(&contact.npub.to_bytes(), &enc_nsec).expect("failed to insert identity into identity table");
+            identity_table
+                .insert(&contact.npub.to_bytes(), &enc_nsec)
+                .expect("failed to insert identity into identity table");
 
-            let mut contact_table = write_tx.open_table(CONTACT_NPUB_TABLE).expect("failed to open contact npub table");
-            contact_table.insert(&contact.npub.to_bytes(), contact).expect("failed to insert contact into contact table");
+            let mut contact_table = write_tx
+                .open_table(CONTACT_NPUB_TABLE)
+                .expect("failed to open contact npub table");
+            contact_table
+                .insert(&contact.npub.to_bytes(), contact)
+                .expect("failed to insert contact into contact table");
         }
         write_tx.commit().expect("failed to commit transaction");
     }
@@ -98,10 +108,26 @@ impl<'db> ContactDb<'db> {
             .open_table(IDENTITY_NSEC_NPUB_TABLE)
             .expect("failed to open identities nsec npub table");
 
-        identity_table.get(npub.to_bytes())
+        identity_table
+            .get(npub.to_bytes())
             .expect("failed to get identity item")
             .map(|i| i.value())
             .map(|es| decrypt_nsec(&es, password))
+    }
+
+    pub fn get_contact(&self, npub: &PublicKey) -> Option<Contact> {
+        let read_tx = self
+            .0
+            .begin_read()
+            .expect("failed to create read transaction");
+
+        let contacts_table = read_tx
+            .open_table(CONTACT_NPUB_TABLE)
+            .expect("failed to open contact npub table");
+        contacts_table
+            .get(npub.to_bytes())
+            .expect("failed to get contact")
+            .map(|c| c.value())
     }
 
     pub fn get_contacts(&self) -> Vec<Contact> {

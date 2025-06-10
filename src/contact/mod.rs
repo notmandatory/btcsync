@@ -3,7 +3,6 @@
 
 pub mod db;
 
-use std::fmt::{Display, Formatter};
 use aes_gcm_siv::aead::Aead;
 use aes_gcm_siv::{Aes256GcmSiv, Key, KeyInit, Nonce};
 use hmac::Hmac;
@@ -13,6 +12,7 @@ use nostr_sdk::{PublicKey, SecretKey, ToBech32};
 use pbkdf2::pbkdf2;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
+use std::fmt::{Display, Formatter};
 use std::num::NonZeroU32;
 
 #[derive(Serialize, Deserialize, Debug, PartialOrd, Ord, PartialEq, Eq, Clone)]
@@ -60,6 +60,10 @@ impl Contact {
         self.npub.clone()
     }
 
+    pub fn relays(&self) -> &[String] {
+        &self.relays
+    }
+
     pub fn add_relays(&mut self, relays: Vec<String>) {
         self.relays.extend(relays);
     }
@@ -71,7 +75,9 @@ impl Contact {
     pub fn summary(&self) {
         println!(
             "{}, Name: {}",
-            self.npub.to_bech32().expect("could not convert npub to bech32"),
+            self.npub
+                .to_bech32()
+                .expect("could not convert npub to bech32"),
             self.name,
         )
     }

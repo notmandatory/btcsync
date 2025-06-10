@@ -64,14 +64,10 @@ pub enum ContactSubCommand {
 pub enum InvoiceSubCommand {
     /// Get details for an invoice
     Det,
-    /// Export AR invoice(s) to base64 encoded cbor data
-    Exp,
-    /// Import AP invoice(s) from base64 encoded cbor data
-    Imp,
     /// Create new AR invoice(s)
     New,
-    /// Create PSBT for AP invoice(s) payable in Bitcoin
-    Pay,
+    /// Send AR invoice(s) to buyer via nostr
+    Snd,
     /// Get summary list of invoices
     Sum,
     /// Sync invoices with nostr relays

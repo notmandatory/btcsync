@@ -106,3 +106,8 @@ clean-test:
 run *args:
     cargo run -- -c ./test_data/btcsync.toml -d ./test_data {{args}}
 
+# run with test data
+[group('test')]
+run2 *args:
+    cargo run -- -c ./test_data2/btcsync.toml -d ./test_data2 {{args}}
+

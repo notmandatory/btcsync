@@ -5,6 +5,8 @@
 use crate::bitcoin::{TxDetails, TxStatus, TxType};
 use crate::cli::{CliOpts, CliSubCommand, ContactSubCommand, InvoiceSubCommand, WalletSubCommand};
 use crate::config::{BankConfig, Config};
+use crate::contact::db::ContactDb;
+use crate::contact::{Contact, ContactName, encrypt_nsec};
 use crate::cost_basis::get_day_open;
 use crate::cost_basis::{
     BtcBuy, CostBasisDb, CostBasisMethod, ExchangeRate, calc_btc_sell_by_lots_average,
@@ -24,20 +26,20 @@ use clap::Parser;
 use dialoguer::theme::ColorfulTheme;
 use dialoguer::{Confirm, FuzzySelect, Input, MultiSelect, Password, Select};
 use log::info;
-use nostr_sdk::{Url, nostr, ToBech32};
+use nostr_sdk::Keys;
+use nostr_sdk::prelude::encrypt;
+use nostr_sdk::{PublicKey, ToBech32, Url, nostr};
 use redb::Database;
 use ring::hmac::Key;
 use rust_decimal::Decimal;
 use rust_decimal::prelude::{FromPrimitive, ToPrimitive, Zero};
+use serde_json::json;
 use std::collections::HashMap;
-use std::fmt::{write, Display, Formatter};
+use std::fmt::{Display, Formatter, write};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::Duration;
-use nostr_sdk::prelude::encrypt;
-use crate::contact::{encrypt_nsec, Contact, ContactName};
-use crate::contact::db::ContactDb;
 
 mod bill_pay;
 mod bitcoin;
@@ -66,7 +68,11 @@ async fn main() {
     let mut wallets = load_or_create_wallets(&config, data_dir);
 
     // open redb file
-    let db_file = Path::new("test_data/btcsync.redb").to_path_buf();
+    let db_file = Path::new(&format!(
+        "{}/btcsync.redb",
+        &data_dir.as_path().to_str().unwrap()
+    ))
+    .to_path_buf();
     // setup database file
     info!("database: {}", &db_file.display());
     let db = Database::create(db_file).expect("failed to create database");
@@ -75,19 +81,47 @@ async fn main() {
     let invoice_db: InvoiceDb = InvoiceDb::new(&db);
 
     // find my identities
-    let identities = contact_db.get_identities();
-    if identities.is_empty() {
-        let (keys, password, contact) = new_identity_input();
-        println!("{}: {}", contact.name(), contact.npub().to_bech32().expect("failed to convert npub to bech32"));
+    let ids = contact_db.get_identities();
+    let id = if ids.is_empty() {
+        let (keys, password, contact) = new_identity_input(&config);
+        println!(
+            "{}: {}",
+            contact.name(),
+            contact
+                .npub()
+                .to_bech32()
+                .expect("failed to convert npub to bech32")
+        );
         if Confirm::with_theme(&ColorfulTheme::default())
             .with_prompt("Add new identity?")
             .interact()
-            .unwrap() {
+            .unwrap()
+        {
             contact_db.insert_identity(keys.secret_key(), &password, &contact);
+            contact
         } else {
             panic!("Failed to add identity");
         }
-    }
+    } else if ids.len() == 1 {
+        ids[0].clone()
+    } else {
+        identity_input("identity", &contact_db)
+    };
+
+    let client = {
+        let prompt = format!("password for: {}", id.name());
+        let password = password_input(&prompt);
+        let nsec = contact_db
+            .get_identity_nsec(&id.npub(), &password)
+            .expect("missing nsec for identity");
+        let keys = Keys::new(nsec);
+        let client = nostr_sdk::Client::new(keys);
+        for relay in id.relays() {
+            client.add_relay(relay).await.expect("failed to add relay");
+        }
+        client
+    };
+    client.connect().await;
 
     match cli_opts.subcommand {
         CliSubCommand::Contact(command) => match command {
@@ -107,10 +141,11 @@ async fn main() {
             ContactSubCommand::Syn => {
                 todo!()
             }
-        }
+        },
         CliSubCommand::Invoice(command) => match command {
             InvoiceSubCommand::New => {
-                let invoice = invoice_input(&config, &contact_db, &invoice_db, &mut wallets, data_dir);
+                let invoice =
+                    invoice_input(&config, &contact_db, &invoice_db, &mut wallets, data_dir);
                 invoice_db.insert_ar_invoice(&invoice)
             }
             InvoiceSubCommand::Sum => {
@@ -127,18 +162,14 @@ async fn main() {
             InvoiceSubCommand::Det => {
                 todo!()
             }
-            InvoiceSubCommand::Imp => {
-                todo!()
-            }
-            InvoiceSubCommand::Exp => {
-                todo!()
-            }
-            InvoiceSubCommand::Pay => {
-                todo!()
+            InvoiceSubCommand::Snd => {
+                let invoices = select_ar_invoices_input(&id, &invoice_db);
+                // send invoices
+                send_invoices(&client, &invoices).await;
             }
             InvoiceSubCommand::Syn => {
                 // sync invoices with nostr
-                sync_invoices(&config, data_dir, &mut wallets, &invoice_db).await;
+                sync_invoices(&client, &id, &contact_db, &invoice_db).await;
             }
         },
         CliSubCommand::Wallet(command) => match command {
@@ -298,7 +329,7 @@ fn due_date_input(prompt: &str) -> DueDate {
     }
 }
 
-fn new_identity_input() -> (nostr_sdk::Keys, String, Contact) {
+fn new_identity_input(config: &Config) -> (nostr_sdk::Keys, String, Contact) {
     let items = &["Create", "Import"];
     let item = Select::with_theme(&ColorfulTheme::default())
         .with_prompt("Missing nostr identity")
@@ -307,9 +338,7 @@ fn new_identity_input() -> (nostr_sdk::Keys, String, Contact) {
         .interact()
         .expect("invalid input due date");
     let keys = match item {
-        0 => {
-            nostr_sdk::Keys::generate()
-        },
+        0 => nostr_sdk::Keys::generate(),
         1 => {
             let nsec = string_input("nsec");
             nostr_sdk::Keys::parse(&nsec).expect("invalid nsec")
@@ -317,7 +346,9 @@ fn new_identity_input() -> (nostr_sdk::Keys, String, Contact) {
         _ => unreachable!(),
     };
     let name = string_input("Name");
-    let contact = Contact::new(keys.public_key, name);
+    let mut contact = Contact::new(keys.public_key, name);
+    let relays = &config.nostr().relays;
+    contact.add_relays(relays.clone());
     let password = password_input("Password");
     (keys, password, contact)
 }
@@ -442,9 +473,39 @@ fn invoice_input(
     invoice
 }
 
+struct InvoiceNumber(Invoice);
+impl Display for InvoiceNumber {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0.number())
+    }
+}
+
+fn select_ar_invoices_input(id: &Contact, invoice_db: &InvoiceDb) -> Vec<Invoice> {
+    let invoice_nums = invoice_db
+        .get_ar_invoices()
+        .into_iter()
+        .filter(|inv| inv.seller() == id.npub())
+        .map(|inv| InvoiceNumber(inv))
+        .collect::<Vec<_>>();
+    let selections = MultiSelect::with_theme(&ColorfulTheme::default())
+        .with_prompt("invoices")
+        .items(&invoice_nums[..])
+        .interact()
+        .unwrap();
+    invoice_nums
+        .into_iter()
+        .enumerate()
+        .filter(|(index, inv_num)| selections.contains(&index))
+        .map(|(index, inv_num)| inv_num.0)
+        .collect()
+}
+
 fn identity_input(prompt: &str, contact_db: &ContactDb) -> Contact {
     let identities = contact_db.get_identities();
-    let selections = identities.into_iter().map(|c| ContactName(c)).collect::<Vec<_>>();
+    let selections = identities
+        .into_iter()
+        .map(|c| ContactName(c))
+        .collect::<Vec<_>>();
     let selection = Select::with_theme(&ColorfulTheme::default())
         .with_prompt(prompt)
         .default(0)
@@ -452,7 +513,7 @@ fn identity_input(prompt: &str, contact_db: &ContactDb) -> Contact {
         .interact()
         .unwrap();
 
-    println!("Identity selected: {:?}", selections[selection]);
+    //println!("Identity selected: {:?}", selections[selection]);
     selections[selection].0.clone()
 }
 
@@ -460,7 +521,10 @@ fn contact_input(prompt: &str, contact_db: &ContactDb) -> Contact {
     let identities = contact_db.get_identities();
     let mut contacts = contact_db.get_contacts();
     contacts.retain(|c| !identities.contains(c));
-    let selections = contacts.into_iter().map(|c| ContactName(c)).collect::<Vec<_>>();
+    let selections = contacts
+        .into_iter()
+        .map(|c| ContactName(c))
+        .collect::<Vec<_>>();
     let selection = FuzzySelect::with_theme(&ColorfulTheme::default())
         .with_prompt(prompt)
         .items(&selections[..])
@@ -646,54 +710,54 @@ fn sync_wallets(
     })
 }
 
+async fn send_invoices(client: &nostr_sdk::Client, invoices: &[Invoice]) {
+    // TODO group invoices by buyer npub and send in single event
+    for invoice in invoices {
+        let tags = &[format!(
+            "{}:{}",
+            invoice
+                .seller()
+                .to_bech32()
+                .expect("failed to convert to bech32"),
+            invoice.number()
+        )];
+        let rumor_extra_tags = [nostr_sdk::Tag::custom(
+            nostr_sdk::TagKind::Custom("invoices".into()),
+            tags,
+        )];
+        let json_invoices = serde_json::to_string(&[invoice]).unwrap();
+        client
+            .send_private_msg(invoice.buyer(), json_invoices, rumor_extra_tags)
+            .await
+            .expect("unable to send private msg");
+    }
+}
+
 async fn sync_invoices(
-    config: &Config,
-    data_dir: &PathBuf,
-    wallets: &mut HashMap<String, PersistedWallet<Connection>>,
+    client: &nostr_sdk::Client,
+    id: &Contact,
+    contact_db: &ContactDb<'_>,
     invoice_db: &InvoiceDb<'_>,
 ) {
-    let keys1 = nostr::Keys::generate();
-    let keys2 = nostr::Keys::generate();
-
-    let client1 = nostr_sdk::Client::new(keys1);
-    let relays = &config.nostr().relays;
-    for relay in relays {
-        let added = client1.add_relay(relay).await.expect("unable to add relay");
-        assert!(added, "relay not added");
-    }
-    client1.connect().await;
-    let rumor_extra_tags = [nostr_sdk::Tag::custom(
-        nostr_sdk::TagKind::Custom("invoices".into()),
-        ["foo@foo.com:INV-10001", "foo@foo.com:INV-10002"],
-    )];
-    client1
-        .send_private_msg(keys2.public_key, "test message", rumor_extra_tags)
-        .await
-        .expect("unable to send private msg");
-
-    let client2 = nostr_sdk::Client::new(keys2.clone());
-
-    for relay in relays {
-        let added = client2.add_relay(relay).await.expect("unable to add relay");
-        assert!(added, "relay not added");
-    }
-    client2.connect().await;
     let gift_wrap_filter = nostr_sdk::Filter::new()
-        .pubkey(keys2.public_key())
+        .pubkey(id.npub())
         .kind(nostr_sdk::Kind::GiftWrap);
-
-    let events = client2
+    let events = client
         .fetch_events(gift_wrap_filter, Duration::from_secs(60))
         .await
         .expect("unable to fetch events");
 
     for event in events {
         event.verify().expect("unable to verify event");
-        //dbg!(&event);
-        match client2.unwrap_gift_wrap(&event).await {
+        match client.unwrap_gift_wrap(&event).await {
             Ok(nostr_sdk::prelude::UnwrappedGift { rumor, sender }) => {
-                dbg!(sender);
-                dbg!(rumor);
+                let invoices: Vec<Invoice> = serde_json::from_str(&rumor.content)
+                     .expect("rumor can't be deserialized to invoices");
+                 dbg!(&invoices);
+                invoices.iter().for_each(|inv| {
+                    assert_eq!(inv.seller(), sender);
+                    invoice_db.insert_ap_invoice(&inv);
+                })
             }
             Err(e) => {
                 dbg!(e);
