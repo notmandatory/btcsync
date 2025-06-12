@@ -4,15 +4,65 @@
 mod db;
 
 use crate::config::BankConfig;
+use crate::contact::ContactService;
+use crate::invoice::db::InvoiceDb;
 use bdk_wallet::bitcoin::Address;
-use bdk_wallet::bitcoin::address::{NetworkChecked, NetworkUnchecked};
+use bdk_wallet::bitcoin::address::NetworkUnchecked;
 use chrono::{DateTime, TimeDelta, Utc};
-pub use db::*;
-use nostr_sdk::{PublicKey, ToBech32};
+use nostr_sdk::PublicKey;
+use redb::Database;
 use rust_decimal::Decimal;
 use rust_decimal::prelude::Zero;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::ops::Add;
+
+pub(super) struct InvoiceService<'db>(InvoiceDb<'db>);
+
+impl<'db> InvoiceService<'db> {
+    pub fn new(db: &'db Database) -> Self {
+        InvoiceService(InvoiceDb::new(db))
+    }
+
+    pub fn next_ar_invoice_number(&self, date: DateTime<Utc>) -> String {
+        self.0.next_ar_invoice_number(date)
+    }
+
+    pub fn insert_ar_invoice(&self, invoice: &Invoice) {
+        self.0.insert_ar_invoice(invoice)
+    }
+
+    pub fn get_ar_invoices(&self) -> Vec<Invoice> {
+        self.0.get_ar_invoices()
+    }
+
+    pub fn insert_ap_invoice(&self, invoice: &Invoice) {
+        self.0.insert_ap_invoice(invoice)
+    }
+
+    pub fn get_ap_invoices(&self) -> Vec<Invoice> {
+        self.0.get_ap_invoices()
+    }
+
+    pub fn summary(&self, contact_service: &'db ContactService<'db>, invoice: &Invoice) {
+        let seller_name = contact_service
+            .get_contact(&invoice.seller)
+            .map(|s| s.name())
+            .unwrap_or_else(|| "Unknown".to_string());
+        let buyer_name = contact_service
+            .get_contact(&invoice.buyer)
+            .map(|b| b.name())
+            .unwrap_or_else(|| "Unknown".to_string());
+        println!(
+            "{}, Seller: {}, Buyer:{}, Date:{}, Due Date:{}, Total: {}",
+            invoice.number,
+            seller_name,
+            buyer_name,
+            invoice.date.date_naive(),
+            invoice.due_date().date_naive(),
+            invoice.total()
+        )
+    }
+}
 
 /// An invoice is a formal document issued by a seller to a buyer, detailing the products or
 /// services provided, their quantities, prices, and the total amount due for payment. It
@@ -139,18 +189,6 @@ impl Invoice {
 
     pub fn total(&self) -> Decimal {
         self.items.iter().map(|i| i.unit_price * i.quantity).sum()
-    }
-
-    pub fn summary(&self) {
-        println!(
-            "{}, Seller: {}, Buyer:{}, Date:{}, Due Date:{}, Total: {}",
-            self.number,
-            self.seller.to_bech32().unwrap(),
-            self.buyer.to_bech32().unwrap(),
-            self.date.date_naive(),
-            self.due_date().date_naive(),
-            self.total()
-        )
     }
 }
 

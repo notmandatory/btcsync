@@ -99,7 +99,7 @@ rpc command wallet=default_wallet:
 # remove test sqlite and redb data files
 [group('test')]
 clean-test:
-    rm test_data/*.sqlite test_data/*.redb
+    rm test_data*/*.sqlite test_data*/*.redb
 
 # run with test data
 [group('test')]

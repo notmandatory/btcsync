@@ -19,10 +19,6 @@ const AP_INVOICE_BTC_ADDRESS_TABLE: TableDefinition<String, (NPubBytes, String)>
 const AR_INVOICE_NUM_PREFIX: &str = "INV-";
 
 // year, month -> number
-const NOSTR_KEY_TABLE: TableDefinition<(u32, u32), u32> =
-    TableDefinition::new("ar_invoice_num_table");
-
-// year, month -> number
 const AR_INVOICE_NUM_TABLE: TableDefinition<(u32, u32), u32> =
     TableDefinition::new("ar_invoice_num_table");
 
@@ -34,7 +30,7 @@ const AR_INVOICE_ID_TABLE: TableDefinition<(NPubBytes, String), Invoice> =
 const AR_INVOICE_BTC_ADDRESS_TABLE: TableDefinition<String, (NPubBytes, String)> =
     TableDefinition::new("ar_invoice_btc_address_table");
 
-pub struct InvoiceDb<'db>(&'db Database);
+pub(super) struct InvoiceDb<'db>(&'db Database);
 
 impl<'db> InvoiceDb<'db> {
     pub fn new(db: &'db Database) -> Self {
@@ -218,7 +214,6 @@ impl<'db> InvoiceDb<'db> {
             ar_invoice_num_table
                 .insert(&(year, month), next_num)
                 .expect("failed to insert next ar invoice number");
-            let now = Utc::now();
             format!(
                 "{}{}-{:02}-{:05}",
                 AR_INVOICE_NUM_PREFIX, year, month, next_num

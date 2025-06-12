@@ -4,12 +4,9 @@
 use super::{BtcBuy, BtcBuyId, BtcSell, BtcSellId};
 use bdk_wallet::bitcoin::Amount;
 use chrono::{DateTime, Utc};
-use log::{debug, info};
-use redb::{
-    Database, ReadOnlyTable, ReadTransaction, ReadableTable, TableDefinition, WriteTransaction,
-};
+use log::debug;
+use redb::{Database, ReadOnlyTable, ReadableTable, TableDefinition};
 use rust_decimal::Decimal;
-use std::path::PathBuf;
 
 // DateTime<Utc> (unix timestamp) -> serialized Decimal
 // Day open prices for BTC-<Base Currency>
@@ -27,7 +24,7 @@ const BTC_SELL_ID_TABLE: TableDefinition<BtcSellId, BtcSell> =
 const BTC_SELL_REF_TABLE: TableDefinition<String, BtcSellId> =
     TableDefinition::new("btc_sell_ref_table");
 
-pub struct CostBasisDb<'db>(&'db Database);
+pub(super) struct CostBasisDb<'db>(&'db Database);
 
 impl<'db> CostBasisDb<'db> {
     pub fn new(db: &'db Database) -> Self {
@@ -96,7 +93,7 @@ impl<'db> CostBasisDb<'db> {
     }
 
     pub fn insert_day_open_prices(&self, prices: Vec<(DateTime<Utc>, Decimal)>) {
-        let mut write_tx = self
+        let write_tx = self
             .0
             .begin_write()
             .expect("failed to begin write transaction");

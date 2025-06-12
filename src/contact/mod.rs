@@ -3,6 +3,7 @@
 
 pub mod db;
 
+use crate::contact::db::ContactDb;
 use aes_gcm_siv::aead::Aead;
 use aes_gcm_siv::{Aes256GcmSiv, Key, KeyInit, Nonce};
 use hmac::Hmac;
@@ -10,50 +11,97 @@ use nostr_sdk::secp256k1::rand;
 use nostr_sdk::secp256k1::rand::Rng;
 use nostr_sdk::{PublicKey, SecretKey, ToBech32};
 use pbkdf2::pbkdf2;
+use redb::Database;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use std::fmt::{Display, Formatter};
 use std::num::NonZeroU32;
 
+pub(super) struct ContactService<'db>(ContactDb<'db>);
+
+impl<'db> ContactService<'db> {
+    pub fn new(db: &'db Database) -> Self {
+        ContactService(ContactDb::new(db))
+    }
+
+    pub fn get_identities(&self) -> Vec<Contact> {
+        self.0.get_identities()
+    }
+
+    pub fn get_identity_nsec(&self, npub: &PublicKey, password: &str) -> Option<SecretKey> {
+        self.0.get_identity_nsec(npub, password)
+    }
+
+    pub fn insert_identity(&self, nsec: &SecretKey, password: &str, contact: &Contact) {
+        self.0.insert_identity(nsec, password, contact);
+    }
+
+    pub fn insert_contact(&self, contact: &Contact) {
+        self.0.insert_contact(contact);
+    }
+
+    pub fn get_contact(&self, npub: &PublicKey) -> Option<Contact> {
+        self.0.get_contact(npub)
+    }
+
+    pub fn get_contacts(&self) -> Vec<Contact> {
+        self.0.get_contacts()
+    }
+}
+
 #[derive(Serialize, Deserialize, Debug, PartialOrd, Ord, PartialEq, Eq, Clone)]
 pub struct Contact {
-    /// Public nostr public key.
+    /// Nostr public key.
     npub: PublicKey,
-    /// Public display name.
+    /// Display name.
     display_name: Option<String>,
-    /// Public NIP-05 name.
+    /// NIP-05 name.
     nostr_nip05: Option<String>,
-    /// Public relays.
+    /// Nostr relays.
     relays: Vec<String>,
-    /// Private name.
-    name: String,
-    /// Private email addresses.
-    emails: Vec<(String, String)>,
-    /// Private phone numbers, eg. business, home.
-    phones: Vec<(String, String)>,
-    /// Private physical addresses, eg. billing, shipping, home.
-    addresses: Vec<(String, String)>,
-    /// Private app ids, eg. signal, discord, twitter.
-    app_ids: Vec<(String, String)>,
+    /// Physical addresses, eg. general, billing, shipping, etc.
+    addresses: Vec<(ContactPurpose, String)>,
+    /// App ids, eg. phone, email, signal, etc.
+    app_ids: Vec<(ContactApp, ContactPurpose, String)>,
+}
+
+#[derive(Serialize, Deserialize, Debug, PartialOrd, Ord, PartialEq, Eq, Clone)]
+pub enum ContactPurpose {
+    Billing,
+    General,
+    Shipping,
+    Custom(String),
+}
+
+#[derive(Serialize, Deserialize, Debug, PartialOrd, Ord, PartialEq, Eq, Clone)]
+pub enum ContactApp {
+    Email,
+    Phone,
+    Custom(String),
 }
 
 impl Contact {
-    pub fn new(npub: PublicKey, name: String) -> Self {
+    pub fn new(npub: PublicKey, display_name: Option<String>) -> Self {
         Self {
             npub,
-            display_name: None,
+            display_name,
             nostr_nip05: None,
             relays: vec![],
-            name,
-            emails: vec![],
-            phones: vec![],
             addresses: vec![],
             app_ids: vec![],
         }
     }
 
-    pub fn name(&self) -> &str {
-        &self.name
+    pub fn name(&self) -> String {
+        if self.display_name.is_some() {
+            self.display_name.as_ref().unwrap().to_string()
+        } else if self.nostr_nip05.is_some() {
+            self.nostr_nip05.as_ref().unwrap().to_string()
+        } else {
+            self.npub
+                .to_bech32()
+                .expect("unable to convert npub to bech32")
+        }
     }
 
     pub fn npub(&self) -> PublicKey {
@@ -78,7 +126,7 @@ impl Contact {
             self.npub
                 .to_bech32()
                 .expect("could not convert npub to bech32"),
-            self.name,
+            self.name(),
         )
     }
 }
@@ -107,7 +155,7 @@ pub fn encrypt_nsec(nsec: &SecretKey, password: &str) -> Vec<u8> {
 
     // Encrypt the secret key
     let cipher = Aes256GcmSiv::new(Key::<Aes256GcmSiv>::from_slice(&key));
-    let mut buffer = nsec.secret_bytes().to_vec();
+    let buffer = nsec.secret_bytes().to_vec();
     let encrypted_data = cipher
         .encrypt(Nonce::from_slice(&nonce), buffer.as_ref())
         .expect("Encryption failed");

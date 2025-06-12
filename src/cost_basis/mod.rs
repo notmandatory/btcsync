@@ -4,18 +4,66 @@
 mod coindesk;
 mod db;
 
+use crate::cost_basis::db::CostBasisDb;
 use CostBasisMethod::{AVERAGE, FIFO, LIFO};
 use CurrencyCode::*;
 use bdk_wallet::bitcoin::Amount;
 use chrono::{DateTime, Utc};
+pub use coindesk::*;
+use redb::Database;
 use rust_decimal::Decimal;
 use rust_decimal::prelude::FromPrimitive;
 use serde::{Deserialize, Serialize};
 use std::fmt::Debug;
 use std::str::FromStr;
 
-pub use coindesk::*;
-pub use db::*;
+pub(super) struct CostBasisService<'db>(CostBasisDb<'db>);
+
+impl<'db> CostBasisService<'db> {
+    pub fn new(db: &'db Database) -> Self {
+        CostBasisService(CostBasisDb::new(db))
+    }
+
+    pub fn get_day_open(&self, date_time: DateTime<Utc>) -> Option<Decimal> {
+        self.0.get_day_open(date_time)
+    }
+
+    pub fn insert_day_open_prices(&self, prices: Vec<(DateTime<Utc>, Decimal)>) {
+        self.0.insert_day_open_prices(prices)
+    }
+
+    pub fn get_btc_buy_with_ref(&self, reference: impl Into<String>) -> Option<BtcBuyId> {
+        self.0.get_btc_buy_with_ref(reference)
+    }
+
+    pub fn get_btc_sell_with_ref(&self, reference: impl Into<String>) -> Option<BtcSellId> {
+        self.0.get_btc_sell_with_ref(reference)
+    }
+
+    pub fn new_btc_buy(&self, btc_buy: BtcBuy) -> (BtcBuyId, BtcBuy) {
+        self.0.new_btc_buy(btc_buy)
+    }
+
+    pub fn update_btc_buy(&self, id: BtcBuyId, btc_buy: BtcBuy) -> (BtcBuyId, BtcBuy) {
+        self.0.update_btc_buy(id, btc_buy)
+    }
+
+    pub fn get_all_btc_buy(&self) -> Vec<(BtcBuyId, BtcBuy)> {
+        self.0.get_all_btc_buy()
+    }
+
+    pub fn new_btc_sell(&self, btc_sell: BtcSell) -> (BtcSellId, BtcSell) {
+        self.0.new_btc_sell(btc_sell)
+    }
+
+    pub fn get_btc_buy_in_order_for_amount(
+        &self,
+        amount: Amount,
+        fifo: bool,
+    ) -> Vec<(BtcBuyId, BtcBuy)> {
+        self.0.get_btc_buy_in_order_for_amount(amount, fifo)
+    }
+}
 
 pub fn calc_btc_sell_by_lots_in_order(
     datetime: DateTime<Utc>,

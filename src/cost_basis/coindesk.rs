@@ -1,9 +1,8 @@
 // Copyright (c) 2025 BTCSync Contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use super::{CostBasisDb, CurrencyCode, db};
+use super::{CostBasisService, CurrencyCode};
 use chrono::{DateTime, TimeZone, Utc};
-use redb::{ReadTransaction, WriteTransaction};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Deserializer};
 use std::ops::Sub;
@@ -13,12 +12,12 @@ use std::ops::Sub;
 /// If the price data is missing, all day price quotes from current day to missing day are
 /// retrieved and stored in the database.
 pub fn get_day_open(
-    cost_basis_db: &CostBasisDb,
+    cost_basis_service: &CostBasisService,
     coindesk_apikey: &str,
     currency: CurrencyCode,
     date_time: DateTime<Utc>,
 ) -> Decimal {
-    let opt_day_open = cost_basis_db.get_day_open(date_time);
+    let opt_day_open = cost_basis_service.get_day_open(date_time);
     if let Some(day_open) = opt_day_open {
         day_open
     } else {
@@ -48,8 +47,8 @@ pub fn get_day_open(
             .map(|ohlc| (ohlc.timestamp, ohlc.open))
             .collect::<Vec<_>>();
 
-        cost_basis_db.insert_day_open_prices(day_open_prices);
-        cost_basis_db
+        cost_basis_service.insert_day_open_prices(day_open_prices);
+        cost_basis_service
             .get_day_open(date_time)
             .expect("Get day open price was unsuccessful")
     }

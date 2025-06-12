@@ -15,7 +15,7 @@ const IDENTITY_NSEC_NPUB_TABLE: TableDefinition<NPubBytes, NSecEncryptedBytes> =
 const CONTACT_NPUB_TABLE: TableDefinition<NPubBytes, Contact> =
     TableDefinition::new("contact_npub_table");
 
-pub struct ContactDb<'db>(&'db Database);
+pub(super) struct ContactDb<'db>(&'db Database);
 
 impl<'db> ContactDb<'db> {
     pub fn new(db: &'db Database) -> Self {

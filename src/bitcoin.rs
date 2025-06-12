@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use bdk_wallet::bitcoin::{Amount, Transaction};
-use bdk_wallet::chain::{Anchor, ChainPosition, ConfirmationBlockTime};
+use bdk_wallet::chain::{Anchor, ChainPosition};
 use bdk_wallet::{Wallet, WalletTx};
 use chrono::{DateTime, TimeZone, Utc};
 use rust_decimal::prelude::ToPrimitive;

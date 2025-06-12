@@ -1,7 +1,21 @@
 // Copyright (c) 2025 BTCSync Contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use clap::{Args, Parser, Subcommand};
+use crate::config::{BankConfig, Config};
+use crate::contact::{Contact, ContactName};
+use crate::invoice::{DueDate, Invoice, InvoiceItem, PaymentMethod};
+use crate::open_sqlite_connection;
+use bdk_wallet::bitcoin::Address;
+use bdk_wallet::rusqlite::Connection;
+use bdk_wallet::{KeychainKind, PersistedWallet};
+use chrono::{DateTime, Local, Utc};
+use clap::{Parser, Subcommand};
+use dialoguer::theme::ColorfulTheme;
+use dialoguer::{Confirm, FuzzySelect, Input, MultiSelect, Password, Select};
+use rust_decimal::Decimal;
+use rust_decimal::prelude::FromPrimitive;
+use std::collections::HashMap;
+use std::fmt::Display;
 use std::path::PathBuf;
 
 #[derive(PartialEq, Clone, Debug, Parser)]
@@ -84,4 +98,325 @@ pub enum WalletSubCommand {
     Syn,
     /// Get wallet transactions
     Txs,
+}
+
+pub fn string_input(prompt: &str) -> String {
+    Input::with_theme(&ColorfulTheme::default())
+        .with_prompt(prompt)
+        .interact_text()
+        .expect("invalid input string")
+}
+
+pub fn password_input(prompt: &str) -> String {
+    // TODO validate strong password
+    Password::with_theme(&ColorfulTheme::default())
+        .with_prompt(prompt)
+        .interact()
+        .expect("invalid input string")
+}
+
+pub fn string_select_input(prompt: &str, items: &Vec<String>) -> String {
+    let selected = Select::with_theme(&ColorfulTheme::default())
+        .with_prompt(prompt)
+        .items(items)
+        .interact()
+        .expect("invalid input string");
+    items[selected].clone()
+}
+
+pub fn u32_input(prompt: &str, default: u32, max: u32) -> u32 {
+    Input::with_theme(&ColorfulTheme::default())
+        .with_prompt(prompt)
+        .default(default)
+        .validate_with({
+            move |input: &u32| -> Result<(), &str> {
+                if input <= &max {
+                    Ok(())
+                } else {
+                    Err("Number must be less than or equal to max")
+                }
+            }
+        })
+        .interact_text()
+        .expect("invalid u32 input number")
+}
+
+pub fn decimal_input(prompt: &str, default: Decimal, max: Option<Decimal>) -> Decimal {
+    Input::with_theme(&ColorfulTheme::default())
+        .with_prompt(prompt)
+        .default(default)
+        .validate_with({
+            move |input: &Decimal| -> Result<(), &str> {
+                if let Some(max) = max {
+                    if input <= &max {
+                        Ok(())
+                    } else {
+                        Err("Number must be less than or equal to max")
+                    }
+                } else {
+                    Ok(())
+                }
+            }
+        })
+        .interact_text()
+        .expect("invalid decimal input number")
+}
+
+pub fn datetime_input(prompt: &str) -> DateTime<Utc> {
+    Input::with_theme(&ColorfulTheme::default())
+        .with_prompt(prompt)
+        .default(Local::now())
+        .interact_text()
+        .expect("invalid date time")
+        .to_utc()
+}
+
+pub fn due_date_input(prompt: &str) -> DueDate {
+    let items = &["On Receipt", "Exact Day", "Net Days"];
+    let item = Select::with_theme(&ColorfulTheme::default())
+        .with_prompt(prompt)
+        .items(items)
+        .default(0)
+        .interact()
+        .expect("invalid input due date");
+    match item {
+        0 => DueDate::OnReceipt,
+        1 => {
+            let date_time = datetime_input("Due Date");
+            DueDate::Exact(date_time)
+        }
+        2 => {
+            let days = u32_input("Days", 30, 365);
+            DueDate::NetDays(days)
+        }
+        _ => unreachable!(),
+    }
+}
+
+pub fn new_identity_input(config: &Config) -> (nostr_sdk::Keys, String, Contact) {
+    let items = &["Create", "Import"];
+    let item = Select::with_theme(&ColorfulTheme::default())
+        .with_prompt("Missing nostr identity")
+        .items(items)
+        .default(0)
+        .interact()
+        .expect("invalid input due date");
+    let keys = match item {
+        0 => nostr_sdk::Keys::generate(),
+        1 => {
+            let nsec = string_input("nsec");
+            nostr_sdk::Keys::parse(&nsec).expect("invalid nsec")
+        }
+        _ => unreachable!(),
+    };
+    let display_name = string_input("display name");
+    let mut contact = Contact::new(keys.public_key, Some(display_name));
+    let relays = &config.nostr().relays;
+    contact.add_relays(relays.clone());
+    let password = password_input("Password");
+    (keys, password, contact)
+}
+
+pub fn new_contact_input() -> Contact {
+    let npub = string_input("Npub");
+    let npub = nostr_sdk::PublicKey::parse(&npub).expect("invalid npub");
+    let display_name = string_input("Display Name");
+    Contact::new(npub, Some(display_name))
+}
+
+pub fn payment_methods_input<AF, BF>(
+    prompt: &str,
+    mut next_address_fn: AF,
+    bank_config_fn: BF,
+) -> Vec<PaymentMethod>
+where
+    AF: FnMut() -> Address,
+    BF: Fn() -> BankConfig,
+{
+    let items = &["bitcoin", "bank wire"];
+    let defaults = &[true, false];
+    let all_selected = MultiSelect::with_theme(&ColorfulTheme::default())
+        .with_prompt(prompt)
+        .items(&items[..])
+        .defaults(&defaults[..])
+        .interact()
+        .expect("invalid payment methods selected");
+    let mut methods = Vec::new();
+    let mut percent_remaining = Decimal::from_f32(100.0).unwrap();
+    let percent_max = Decimal::from_f32(100.0).unwrap();
+
+    if all_selected.contains(&0) {
+        let percent = decimal_input("Bitcoin Percent", percent_remaining, Some(percent_max));
+        percent_remaining -= percent;
+        let address = next_address_fn();
+        methods.push(PaymentMethod::Bitcoin { percent, address });
+    }
+    if all_selected.contains(&1) {
+        let percent = decimal_input("Wire Percent", percent_remaining, Some(percent_max));
+        let bank_config = bank_config_fn();
+        methods.push(PaymentMethod::Wire {
+            percent,
+            bank_config,
+        })
+    }
+    methods
+}
+
+pub fn invoice_item_input() -> InvoiceItem {
+    let quantity = decimal_input("Quantity", Decimal::from_f32(1.0).unwrap(), None);
+    let units = string_input("Units");
+    let unit_price = decimal_input("Unit Price", Decimal::from_f32(1.0).unwrap(), None);
+    let description = string_input("Description");
+    InvoiceItem::new(quantity, units, unit_price, description)
+}
+
+pub fn bank_input(config: &Config) -> BankConfig {
+    let bank_names = config.banks().keys().map(|k| k.to_string()).collect();
+    let bank_name = string_select_input("Bank Name", &bank_names);
+    config
+        .banks()
+        .get(&bank_name)
+        .expect("invalid bank name")
+        .clone()
+}
+
+pub fn wallet_address_input(
+    wallets: &mut HashMap<String, PersistedWallet<Connection>>,
+    data_dir: &PathBuf,
+) -> Address {
+    let wallet_names = wallets.keys().map(|k| k.to_string()).collect();
+    let wallet_name = string_select_input("Wallet Name", &wallet_names);
+    let wallet = wallets.get_mut(&wallet_name).expect("invalid wallet name");
+    let address = wallet.reveal_next_address(KeychainKind::External).address;
+    let mut wallet_db = open_sqlite_connection(data_dir, &wallet_name);
+    wallet
+        .persist(&mut wallet_db)
+        .expect("failed to persist wallet");
+    address
+}
+
+pub fn invoice_input<AF, BF, IF>(
+    identities: Vec<Contact>,
+    contacts: Vec<Contact>,
+    bank_config_fn: BF,
+    new_address_fn: AF,
+    invoice_number_fn: IF,
+) -> Invoice
+where
+    BF: Fn() -> BankConfig,
+    AF: FnMut() -> Address,
+    IF: Fn(DateTime<Utc>) -> String,
+{
+    let seller = identity_input("Seller", identities.clone());
+    let buyer = contact_input("Buyer", identities, contacts);
+    let date = datetime_input("Date");
+    let due_date = due_date_input("Due Date");
+
+    let mut items = Vec::new();
+    while Confirm::with_theme(&ColorfulTheme::default())
+        .with_prompt("Add Item?")
+        .interact()
+        .unwrap()
+    {
+        items.insert(0, invoice_item_input());
+    }
+
+    let payment_methods = payment_methods_input("Payment Methods", new_address_fn, bank_config_fn);
+    let number = invoice_number_fn(date);
+    let mut invoice = Invoice::new(
+        number,
+        seller.npub(),
+        buyer.npub(),
+        date,
+        due_date,
+        payment_methods,
+        items,
+    );
+    invoice_po_input(&mut invoice);
+    invoice_memo_input(&mut invoice);
+    invoice
+}
+
+pub fn invoice_po_input(invoice: &mut Invoice) {
+    if Confirm::with_theme(&ColorfulTheme::default())
+        .with_prompt("Add PO Number?")
+        .interact()
+        .unwrap()
+    {
+        let po = string_input("PO Number");
+        invoice.set_po_number(po);
+    }
+}
+
+pub fn invoice_memo_input(invoice: &mut Invoice) {
+    if Confirm::with_theme(&ColorfulTheme::default())
+        .with_prompt("Add Memo?")
+        .interact()
+        .unwrap()
+    {
+        let memo = string_input("Memo");
+        invoice.set_memo(memo);
+    }
+}
+
+struct InvoiceNumber(Invoice);
+impl Display for InvoiceNumber {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0.number())
+    }
+}
+
+pub fn select_ar_invoices_input(id: &Contact, ar_invoices: Vec<Invoice>) -> Vec<Invoice> {
+    let invoice_nums = ar_invoices
+        .into_iter()
+        .filter(|inv| inv.seller() == id.npub())
+        .map(|inv| InvoiceNumber(inv))
+        .collect::<Vec<_>>();
+    let selections = MultiSelect::with_theme(&ColorfulTheme::default())
+        .with_prompt("invoices")
+        .items(&invoice_nums[..])
+        .interact()
+        .unwrap();
+    invoice_nums
+        .into_iter()
+        .enumerate()
+        .filter(|(index, _inv_num)| selections.contains(&index))
+        .map(|(_index, inv_num)| inv_num.0)
+        .collect()
+}
+
+pub fn identity_input(prompt: &str, identities: Vec<Contact>) -> Contact {
+    let selections = identities
+        .into_iter()
+        .map(|c| ContactName(c.clone()))
+        .collect::<Vec<_>>();
+    let selection = Select::with_theme(&ColorfulTheme::default())
+        .with_prompt(prompt)
+        .default(0)
+        .items(&selections[..])
+        .interact()
+        .unwrap();
+
+    //println!("Identity selected: {:?}", selections[selection]);
+    selections[selection].0.clone()
+}
+
+pub fn contact_input(
+    prompt: &str,
+    identities: Vec<Contact>,
+    mut contacts: Vec<Contact>,
+) -> Contact {
+    contacts.retain(|c| !identities.contains(c));
+    let selections = contacts
+        .into_iter()
+        .map(|c| ContactName(c))
+        .collect::<Vec<_>>();
+    let selection = FuzzySelect::with_theme(&ColorfulTheme::default())
+        .with_prompt(prompt)
+        .items(&selections[..])
+        .interact()
+        .unwrap();
+
+    //println!("Contact selected: {:?}", selections[selection]);
+    selections[selection].0.clone()
 }
