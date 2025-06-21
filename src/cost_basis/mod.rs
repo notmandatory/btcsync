@@ -63,6 +63,10 @@ impl<'db> CostBasisService<'db> {
     ) -> Vec<(BtcBuyId, BtcBuy)> {
         self.0.get_btc_buy_in_order_for_amount(amount, fifo)
     }
+
+    pub fn get_all_day_open(&self) -> Vec<(DateTime<Utc>, Decimal)> {
+        self.0.get_all_day_open()
+    }
 }
 
 pub fn calc_btc_sell_by_lots_in_order(

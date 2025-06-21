@@ -47,6 +47,14 @@ impl<'db> ContactService<'db> {
     pub fn get_contacts(&self) -> Vec<Contact> {
         self.0.get_contacts()
     }
+
+    pub fn insert_event(&self, event: &nostr_sdk::Event) {
+        self.0.insert_event(event);
+    }
+
+    pub fn get_event(&self, event_id: nostr_sdk::EventId) -> Option<nostr_sdk::Event> {
+        self.0.get_event(event_id)
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, PartialOrd, Ord, PartialEq, Eq, Clone)]
@@ -139,7 +147,7 @@ impl Display for ContactName {
     }
 }
 
-pub fn encrypt_nsec(nsec: &SecretKey, password: &str) -> Vec<u8> {
+fn encrypt_nsec(nsec: &SecretKey, password: &str) -> Vec<u8> {
     // Generate a random salt
     let mut salt = [0u8; 16];
     rand::thread_rng().fill(&mut salt);
@@ -168,7 +176,7 @@ pub fn encrypt_nsec(nsec: &SecretKey, password: &str) -> Vec<u8> {
     result
 }
 
-pub fn decrypt_nsec(encrypted_nsec: &[u8], password: &str) -> SecretKey {
+fn decrypt_nsec(encrypted_nsec: &[u8], password: &str) -> Option<SecretKey> {
     // Extract salt, nonce, and encrypted key
     let salt = &encrypted_nsec[0..16];
     let nonce = &encrypted_nsec[16..28];
@@ -181,12 +189,12 @@ pub fn decrypt_nsec(encrypted_nsec: &[u8], password: &str) -> SecretKey {
 
     // Decrypt the secret key
     let cipher = Aes256GcmSiv::new(Key::<Aes256GcmSiv>::from_slice(&key));
-    let decrypted_key = cipher
-        .decrypt(Nonce::from_slice(nonce), encrypted_key)
-        .expect("Decryption failed");
+    let decrypted_key = cipher.decrypt(Nonce::from_slice(nonce), encrypted_key).ok();
 
     // Convert bytes back to SecretKey
-    SecretKey::from_slice(&decrypted_key).unwrap()
+    decrypted_key
+        .map(|k| SecretKey::from_slice(&k).ok())
+        .flatten()
 }
 
 #[cfg(test)]
@@ -200,7 +208,7 @@ pub mod test {
         let nsec = keys.secret_key();
         let password = "test_password";
         let nsec_enc = encrypt_nsec(&nsec, password);
-        let recovered_nsec = decrypt_nsec(&nsec_enc, password);
+        let recovered_nsec = decrypt_nsec(&nsec_enc, password).unwrap();
         dbg!(recovered_nsec.to_bech32().unwrap());
         let recovered_keys = Keys::new(recovered_nsec);
         assert_eq!(recovered_keys.secret_key(), nsec);

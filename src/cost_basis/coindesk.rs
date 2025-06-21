@@ -90,6 +90,7 @@ struct CoindeskHistoricalOhlcRequest {
 mod test {
     use super::*;
     use crate::config::Config;
+    use crate::cost_basis::db::CostBasisDb;
     use redb::Database;
     use std::path::{Path, PathBuf};
 
@@ -99,12 +100,12 @@ mod test {
         let config = Config::load("test_data/btcsync.toml");
         let db_file = Path::new("test_data/btcsync.redb").to_path_buf();
         let db = Database::open(&db_file).expect("database failed to open");
-        let cost_basis_db = CostBasisDb::new(&db);
-        let existing_data = cost_basis_db.get_all_day_open();
+        let cost_basis_service = CostBasisService::new(&db);
+        let existing_data = cost_basis_service.get_all_day_open();
         dbg!(&existing_data);
         let date_in_past = Utc.with_ymd_and_hms(2024, 1, 1, 12, 30, 0).unwrap();
         let open_price = get_day_open(
-            &cost_basis_db,
+            &cost_basis_service,
             config.coindesk_apikey(),
             config.fiat("wallet1").currency,
             date_in_past,

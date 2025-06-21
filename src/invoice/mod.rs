@@ -6,10 +6,10 @@ mod db;
 use crate::config::BankConfig;
 use crate::contact::ContactService;
 use crate::invoice::db::InvoiceDb;
-use bdk_wallet::bitcoin::Address;
 use bdk_wallet::bitcoin::address::NetworkUnchecked;
+use bdk_wallet::bitcoin::{Address, OutPoint};
 use chrono::{DateTime, TimeDelta, Utc};
-use nostr_sdk::PublicKey;
+use nostr_sdk::{EventId, PublicKey};
 use redb::Database;
 use rust_decimal::Decimal;
 use rust_decimal::prelude::Zero;
@@ -53,8 +53,9 @@ impl<'db> InvoiceService<'db> {
             .map(|b| b.name())
             .unwrap_or_else(|| "Unknown".to_string());
         println!(
-            "{}, Seller: {}, Buyer:{}, Date:{}, Due Date:{}, Total: {}",
+            "{}, Status:{:?}, Seller: {}, Buyer:{}, Date:{}, Due Date:{}, Total: {}",
             invoice.number,
+            invoice.status,
             seller_name,
             buyer_name,
             invoice.date.date_naive(),
@@ -69,9 +70,12 @@ impl<'db> InvoiceService<'db> {
 /// typically includes payment terms, the seller's and buyer's contact information, and an
 /// invoice number for reference.
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]
+#[non_exhaustive] // In the future private fields may be added, so force event construction with `Invoice::new`.
 pub struct Invoice {
     // seller invoice number
     number: String,
+    // status
+    status: Status,
     // the entity selling goods or services
     seller: PublicKey,
     // the entity buying goods or services
@@ -88,6 +92,19 @@ pub struct Invoice {
     payment_methods: Vec<PaymentMethod>,
     // items
     items: Vec<InvoiceItem>,
+    // nostr event id and the new status it triggered
+    events: Vec<(EventId, Status)>,
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]
+pub enum Status {
+    New,
+    // sent from seller to buyer
+    Sent,
+    // buyer received and send ack to seller
+    Received,
+    // seller voided and re-sent to buyer
+    Void,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq, Eq, Clone)]
@@ -110,6 +127,7 @@ impl Invoice {
     ) -> Self {
         Invoice {
             number: number.into(),
+            status: Status::New,
             seller,
             buyer,
             po_number: None,
@@ -118,6 +136,7 @@ impl Invoice {
             due_date,
             payment_methods,
             items,
+            events: Vec::new(),
         }
     }
 

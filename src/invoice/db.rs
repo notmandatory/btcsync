@@ -5,7 +5,7 @@ use crate::contact::db::NPubBytes;
 use crate::invoice::Invoice;
 use bdk_wallet::bitcoin::Address;
 use chrono::{DateTime, Datelike, Utc};
-use nostr_sdk::PublicKey;
+use nostr_sdk::{Event, EventId, PublicKey};
 use redb::{Database, ReadableTable, TableDefinition};
 
 // seller, number -> invoice

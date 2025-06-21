@@ -30,6 +30,7 @@ use dialoguer::theme::ColorfulTheme;
 use log::info;
 use nostr_sdk::Keys;
 use nostr_sdk::ToBech32;
+use nostr_sdk::prelude::Events;
 use redb::Database;
 use rust_decimal::Decimal;
 use rust_decimal::prelude::FromPrimitive;
@@ -75,7 +76,7 @@ async fn main() {
     info!("database: {}", &db_file.display());
     let db = Database::create(db_file).expect("failed to create database");
     let cost_basis_service = CostBasisService::new(&db);
-    let contact_service = ContactService::new(&db);
+    let mut contact_service = ContactService::new(&db);
     let invoice_service = InvoiceService::new(&db);
 
     // find my identities
@@ -158,7 +159,7 @@ async fn main() {
                 todo!()
             }
             InvoiceSubCommand::Snd => {
-                let client = nostr_client(&contact_service, &id).await;
+                let client = nostr_client(&mut contact_service, &id).await;
                 client.connect().await;
                 let ar_invoices = invoice_service.get_ar_invoices();
                 let invoices = select_ar_invoices_input(&id, ar_invoices);
@@ -166,7 +167,7 @@ async fn main() {
                 send_invoices(&client, &invoices).await;
             }
             InvoiceSubCommand::Syn => {
-                let client = nostr_client(&contact_service, &id).await;
+                let client = nostr_client(&mut contact_service, &id).await;
                 client.connect().await;
                 // sync invoices with nostr
                 sync_invoices(&client, &id, &invoice_service).await;
@@ -467,7 +468,7 @@ async fn sync_invoices(
     let gift_wrap_filter = nostr_sdk::Filter::new()
         .pubkey(id.npub())
         .kind(nostr_sdk::Kind::GiftWrap);
-    let events = client
+    let events: Events = client
         .fetch_events(gift_wrap_filter, Duration::from_secs(60))
         .await
         .expect("unable to fetch events");

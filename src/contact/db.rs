@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use super::{Contact, decrypt_nsec, encrypt_nsec};
-use nostr_sdk::PublicKey;
 use nostr_sdk::SecretKey;
+use nostr_sdk::{Event, EventId, PublicKey};
 use redb::{Database, ReadableTable, TableDefinition, Value};
+use serde::{Deserialize, Serialize};
 
 pub type NPubBytes = [u8; 32];
 type NSecEncryptedBytes = Vec<u8>;
@@ -14,6 +15,10 @@ const IDENTITY_NSEC_NPUB_TABLE: TableDefinition<NPubBytes, NSecEncryptedBytes> =
 
 const CONTACT_NPUB_TABLE: TableDefinition<NPubBytes, Contact> =
     TableDefinition::new("contact_npub_table");
+
+// nostr event id -> event
+const NOSTR_EVENT_ID_TABLE: TableDefinition<[u8; 32], EventValue> =
+    TableDefinition::new("nostr_event_table");
 
 pub(super) struct ContactDb<'db>(&'db Database);
 
@@ -28,6 +33,9 @@ impl<'db> ContactDb<'db> {
             write_tx
                 .open_table(CONTACT_NPUB_TABLE)
                 .expect("failed to open contact npub table");
+            write_tx
+                .open_table(NOSTR_EVENT_ID_TABLE)
+                .expect("failed to open nostr event id table for write");
         }
         write_tx.commit().expect("failed to commit transaction");
         ContactDb(db)
@@ -113,6 +121,7 @@ impl<'db> ContactDb<'db> {
             .expect("failed to get identity item")
             .map(|i| i.value())
             .map(|es| decrypt_nsec(&es, password))
+            .flatten()
     }
 
     pub fn get_contact(&self, npub: &PublicKey) -> Option<Contact> {
@@ -145,6 +154,48 @@ impl<'db> ContactDb<'db> {
             .map(|c| c.expect("failed to get identity item").1.value())
             .collect()
     }
+
+    // insert new nostr event, should never modify existing event
+    pub(super) fn insert_event(&self, event: &Event) {
+        let write_tx = self
+            .0
+            .begin_write()
+            .expect("failed to begin write transaction");
+        {
+            let event_id = event.id.to_bytes();
+            let mut event_id_table = write_tx
+                .open_table(NOSTR_EVENT_ID_TABLE)
+                .expect("failed to open event id table");
+            let found = event_id_table
+                .insert(&event_id, EventValue(event.clone()))
+                .expect("failed to insert event")
+                .map(|e| e.value());
+            // verify found event and inserted event match
+            if let Some(found_event) = &found {
+                assert_eq!(
+                    &found_event.0, event,
+                    "event already exists with different data"
+                );
+            }
+        };
+        write_tx
+            .commit()
+            .expect("failed to commit new invoice transaction");
+    }
+
+    pub(super) fn get_event(&self, event_id: EventId) -> Option<Event> {
+        let read_tx = self
+            .0
+            .begin_read()
+            .expect("failed to begin read transaction");
+        let event_id_table = read_tx
+            .open_table(NOSTR_EVENT_ID_TABLE)
+            .expect("failed to open event id table");
+        event_id_table
+            .get(event_id.to_bytes())
+            .expect("failed to get event id")
+            .map(|e| e.value().0)
+    }
 }
 
 impl Value for Contact {
@@ -173,5 +224,37 @@ impl Value for Contact {
 
     fn type_name() -> redb::TypeName {
         redb::TypeName::new(stringify!(Contact))
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]
+struct EventValue(Event);
+
+impl Value for EventValue {
+    type SelfType<'a> = EventValue;
+    type AsBytes<'a> = Vec<u8>;
+
+    fn fixed_width() -> Option<usize> {
+        None
+    }
+
+    fn from_bytes<'a>(value_bytes: &'a [u8]) -> Self::SelfType<'a>
+    where
+        Self: 'a,
+    {
+        ciborium::from_reader(value_bytes).expect("Failed to deserialize value")
+    }
+
+    fn as_bytes<'a, 'b: 'a>(value: &'a Self::SelfType<'b>) -> Self::AsBytes<'a>
+    where
+        Self: 'b,
+    {
+        let mut serialized = Vec::<u8>::new();
+        ciborium::into_writer(value, &mut serialized).expect("Failed to serialize value");
+        serialized
+    }
+
+    fn type_name() -> redb::TypeName {
+        redb::TypeName::new(stringify!(EventValue))
     }
 }
