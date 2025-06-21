@@ -9,7 +9,7 @@ use aes_gcm_siv::{Aes256GcmSiv, Key, KeyInit, Nonce};
 use hmac::Hmac;
 use nostr_sdk::secp256k1::rand;
 use nostr_sdk::secp256k1::rand::Rng;
-use nostr_sdk::{PublicKey, SecretKey, ToBech32};
+use nostr_sdk::{Keys, PublicKey, SecretKey, ToBech32};
 use pbkdf2::pbkdf2;
 use redb::Database;
 use serde::{Deserialize, Serialize};
@@ -46,6 +46,19 @@ impl<'db> ContactService<'db> {
 
     pub fn get_contacts(&self) -> Vec<Contact> {
         self.0.get_contacts()
+    }
+
+    pub async fn nostr_client(&self, id: &Contact, password: String) -> nostr_sdk::Client {
+        let nsec = self
+            .get_identity_nsec(&id.npub(), &password)
+            .expect("missing nsec for identity");
+        let keys = Keys::new(nsec);
+        let client = nostr_sdk::Client::new(keys);
+        for relay in id.relays() {
+            client.add_relay(relay).await.expect("failed to add relay");
+        }
+        client.connect().await;
+        client
     }
 
     pub fn insert_event(&self, event: &nostr_sdk::Event) {

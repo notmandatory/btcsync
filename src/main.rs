@@ -15,6 +15,7 @@ use crate::cost_basis::{
     calc_btc_sell_by_lots_in_order,
 };
 use crate::cost_basis::{CostBasisService, get_day_open};
+use crate::invoice::Status::Sent;
 use crate::invoice::{Invoice, InvoiceService};
 use bdk_bitcoind_rpc::Emitter;
 use bdk_bitcoind_rpc::bitcoincore_rpc::{Auth, Client, RpcApi};
@@ -159,18 +160,22 @@ async fn main() {
                 todo!()
             }
             InvoiceSubCommand::Snd => {
-                let client = nostr_client(&mut contact_service, &id).await;
-                client.connect().await;
+                let prompt = format!("password for: {}", id.name());
+                let password = password_input(&prompt);
+
                 let ar_invoices = invoice_service.get_ar_invoices();
                 let invoices = select_ar_invoices_input(&id, ar_invoices);
                 // send AR invoices
-                send_invoices(&client, &invoices).await;
+                invoice_service
+                    .send_ar_invoices(&id, invoices, password)
+                    .await;
             }
             InvoiceSubCommand::Syn => {
-                let client = nostr_client(&mut contact_service, &id).await;
-                client.connect().await;
+                let prompt = format!("password for: {}", id.name());
+                let password = password_input(&prompt);
+
                 // sync invoices with nostr
-                sync_invoices(&client, &id, &invoice_service).await;
+                invoice_service.sync_invoices(&id, password).await;
             }
         },
         CliSubCommand::Wallet(command) => match command {
@@ -237,22 +242,21 @@ async fn main() {
     }
 }
 
-async fn nostr_client(contact_service: &ContactService<'_>, id: &Contact) -> nostr_sdk::Client {
-    let client = {
-        let prompt = format!("password for: {}", id.name());
-        let password = password_input(&prompt);
-        let nsec = contact_service
-            .get_identity_nsec(&id.npub(), &password)
-            .expect("missing nsec for identity");
-        let keys = Keys::new(nsec);
-        let client = nostr_sdk::Client::new(keys);
-        for relay in id.relays() {
-            client.add_relay(relay).await.expect("failed to add relay");
-        }
-        client
-    };
-    client
-}
+// async fn nostr_client(
+//     contact_service: &ContactService<'_>,
+//     id: &Contact,
+//     password: String,
+// ) -> nostr_sdk::Client {
+//     let nsec = contact_service
+//         .get_identity_nsec(&id.npub(), &password)
+//         .expect("missing nsec for identity");
+//     let keys = Keys::new(nsec);
+//     let client = nostr_sdk::Client::new(keys);
+//     for relay in id.relays() {
+//         client.add_relay(relay).await.expect("failed to add relay");
+//     }
+//     client
+// }
 
 fn short_txid(tx: &Transaction) -> String {
     let txid = tx.compute_txid().to_string();
@@ -437,60 +441,89 @@ fn sync_wallets(
     })
 }
 
-async fn send_invoices(client: &nostr_sdk::Client, invoices: &[Invoice]) {
-    // TODO group invoices by buyer npub and send in single event
-    for invoice in invoices {
-        let tags = &[format!(
-            "{}:{}",
-            invoice
-                .seller()
-                .to_bech32()
-                .expect("failed to convert to bech32"),
-            invoice.number()
-        )];
-        let rumor_extra_tags = [nostr_sdk::Tag::custom(
-            nostr_sdk::TagKind::Custom("invoices".into()),
-            tags,
-        )];
-        let json_invoices = serde_json::to_string(&[invoice]).unwrap();
-        client
-            .send_private_msg(invoice.buyer(), json_invoices, rumor_extra_tags)
-            .await
-            .expect("unable to send private msg");
-    }
-}
+// async fn send_ar_invoices(invoice_service: &InvoiceService<'_>, client: &nostr_sdk::Client, id:
+// &Contact, mut invoices: Vec<Invoice>) {     // group invoices by buyer npubs and send in single
+// event per buyer     // also set status to sent, but don't persist until after sending
+//     let mut grouped_invoices = invoices
+//         .into_iter()
+//         .fold(HashMap::new(), |mut acc, mut invoice| {
+//             invoice.set_status(Sent);
+//             acc.entry(invoice.buyer().clone())
+//                 .or_insert_with(Vec::new)
+//                 .push(invoice);
+//             acc
+//         });
+//     // send groups of invoices from seller to buyer
+//     for (buyer, mut invoices) in grouped_invoices {
+//         let invoice_tags: Vec<String> = invoices
+//             .iter()
+//             .map(|invoice| {
+//                 assert_eq!(invoice.seller(), id.npub());
+//                 format!(
+//                     "{}:{}",
+//                     id.npub().to_bech32().expect("failed to convert to bech32"),
+//                     invoice.number()
+//                 )
+//             })
+//             .collect::<Vec<_>>();
+//         let rumor_extra_tags = [
+//             nostr_sdk::Tag::custom(
+//                 nostr_sdk::TagKind::Custom("seller".into()),
+//                 [id.npub().to_bech32().expect("failed to convert to bech32")],
+//             ),
+//             nostr_sdk::Tag::custom(nostr_sdk::TagKind::Custom("invoices".into()), invoice_tags),
+//         ];
+//         let json_seller_invoices = serde_json::to_string(&(id, &invoices)).unwrap();
+//         client
+//             .send_private_msg(buyer, json_seller_invoices, rumor_extra_tags)
+//             .await
+//             .expect("unable to send private msg");
+//         invoices.iter().for_each(|invoice| invoice_service.insert_ar_invoice(invoice));
+//     }
+// }
 
-async fn sync_invoices(
-    client: &nostr_sdk::Client,
-    id: &Contact,
-    invoice_service: &InvoiceService<'_>,
-) {
-    let gift_wrap_filter = nostr_sdk::Filter::new()
-        .pubkey(id.npub())
-        .kind(nostr_sdk::Kind::GiftWrap);
-    let events: Events = client
-        .fetch_events(gift_wrap_filter, Duration::from_secs(60))
-        .await
-        .expect("unable to fetch events");
-
-    for event in events {
-        event.verify().expect("unable to verify event");
-        match client.unwrap_gift_wrap(&event).await {
-            Ok(nostr_sdk::prelude::UnwrappedGift { rumor, sender }) => {
-                let invoices: Vec<Invoice> = serde_json::from_str(&rumor.content)
-                    .expect("rumor can't be deserialized to invoices");
-                //dbg!(&invoices);
-                invoices.iter().for_each(|inv| {
-                    assert_eq!(inv.seller(), sender);
-                    invoice_service.insert_ap_invoice(&inv);
-                })
-            }
-            Err(e) => {
-                dbg!(e);
-            }
-        }
-    }
-}
+// async fn sync_invoices(
+//     client: &nostr_sdk::Client,
+//     id: &Contact,
+//     contact_service: &ContactService<'_>,
+//     invoice_service: &InvoiceService<'_>,
+// ) {
+//     let gift_wrap_filter = nostr_sdk::Filter::new()
+//         .pubkey(id.npub())
+//         .kind(nostr_sdk::Kind::GiftWrap);
+//     let events: Events = client
+//         .fetch_events(gift_wrap_filter, Duration::from_secs(60))
+//         .await
+//         .expect("unable to fetch events");
+//
+//     for event in events {
+//         event.verify().expect("unable to verify event");
+//         match client.unwrap_gift_wrap(&event).await {
+//             Ok(nostr_sdk::prelude::UnwrappedGift { rumor, sender }) => {
+//                 //dbg!(&rumor.content);
+//                 let (seller, mut invoices): (Contact, Vec<Invoice>) =
+//                     serde_json::from_str(&rumor.content)
+//                         .expect("rumor can't be deserialized to invoices");
+//                 //dbg!(&seller);
+//                 assert_eq!(&seller.npub(), &sender);
+//                 contact_service.insert_event(&event);
+//                 contact_service.insert_contact(&seller);
+//                 //dbg!(&invoices);
+//                 invoices.iter_mut().for_each(|inv| {
+//                     assert_eq!(inv.seller(), sender);
+//                     inv.add_event(event.id, Sent);
+//                     //dbg!(&inv);
+//                     if *&inv.status() == Sent {
+//                         invoice_service.insert_ap_invoice(&inv)
+//                     }
+//                 })
+//             }
+//             Err(e) => {
+//                 dbg!(e);
+//             }
+//         }
+//     }
+// }
 
 fn open_sqlite_connection(data_dir: &PathBuf, name: &str) -> Connection {
     let wallet_file = PathBuf::from_str(&[name, ".sqlite"].concat()).unwrap();

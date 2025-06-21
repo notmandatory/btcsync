@@ -4,43 +4,142 @@
 mod db;
 
 use crate::config::BankConfig;
-use crate::contact::ContactService;
+use crate::contact::{Contact, ContactService};
+use crate::invoice::Status::Sent;
 use crate::invoice::db::InvoiceDb;
 use bdk_wallet::bitcoin::address::NetworkUnchecked;
 use bdk_wallet::bitcoin::{Address, OutPoint};
 use chrono::{DateTime, TimeDelta, Utc};
-use nostr_sdk::{EventId, PublicKey};
+use nostr_sdk::prelude::Events;
+use nostr_sdk::{EventId, PublicKey, ToBech32};
 use redb::Database;
 use rust_decimal::Decimal;
 use rust_decimal::prelude::Zero;
 use serde::{Deserialize, Deserializer, Serialize};
+use std::collections::HashMap;
 use std::ops::Add;
+use std::time::Duration;
 
-pub(super) struct InvoiceService<'db>(InvoiceDb<'db>);
+pub(super) struct InvoiceService<'db> {
+    db: InvoiceDb<'db>,
+    contact_service: ContactService<'db>,
+}
 
 impl<'db> InvoiceService<'db> {
     pub fn new(db: &'db Database) -> Self {
-        InvoiceService(InvoiceDb::new(db))
+        InvoiceService {
+            db: InvoiceDb::new(db),
+            contact_service: ContactService::new(db),
+        }
     }
 
     pub fn next_ar_invoice_number(&self, date: DateTime<Utc>) -> String {
-        self.0.next_ar_invoice_number(date)
+        self.db.next_ar_invoice_number(date)
     }
 
     pub fn insert_ar_invoice(&self, invoice: &Invoice) {
-        self.0.insert_ar_invoice(invoice)
+        self.db.insert_ar_invoice(invoice)
     }
 
     pub fn get_ar_invoices(&self) -> Vec<Invoice> {
-        self.0.get_ar_invoices()
+        self.db.get_ar_invoices()
     }
 
     pub fn insert_ap_invoice(&self, invoice: &Invoice) {
-        self.0.insert_ap_invoice(invoice)
+        self.db.insert_ap_invoice(invoice)
     }
 
     pub fn get_ap_invoices(&self) -> Vec<Invoice> {
-        self.0.get_ap_invoices()
+        self.db.get_ap_invoices()
+    }
+
+    pub async fn send_ar_invoices(
+        &self,
+        id: &Contact,
+        mut invoices: Vec<Invoice>,
+        password: String,
+    ) {
+        let client = self.contact_service.nostr_client(&id, password).await;
+        // group invoices by buyer npubs and send in single event per buyer
+        // also set status to sent, but don't persist until after sending
+        let mut grouped_invoices =
+            invoices
+                .into_iter()
+                .fold(HashMap::new(), |mut acc, mut invoice| {
+                    invoice.set_status(Sent);
+                    acc.entry(invoice.buyer().clone())
+                        .or_insert_with(Vec::new)
+                        .push(invoice);
+                    acc
+                });
+        // send groups of invoices from seller to buyer
+        for (buyer, mut invoices) in grouped_invoices {
+            let invoice_tags: Vec<String> = invoices
+                .iter()
+                .map(|invoice| {
+                    assert_eq!(invoice.seller(), id.npub());
+                    format!(
+                        "{}:{}",
+                        id.npub().to_bech32().expect("failed to convert to bech32"),
+                        invoice.number()
+                    )
+                })
+                .collect::<Vec<_>>();
+            let rumor_extra_tags = [
+                nostr_sdk::Tag::custom(
+                    nostr_sdk::TagKind::Custom("seller".into()),
+                    [id.npub().to_bech32().expect("failed to convert to bech32")],
+                ),
+                nostr_sdk::Tag::custom(nostr_sdk::TagKind::Custom("invoices".into()), invoice_tags),
+            ];
+            let json_seller_invoices = serde_json::to_string(&(id, &invoices)).unwrap();
+            client
+                .send_private_msg(buyer, json_seller_invoices, rumor_extra_tags)
+                .await
+                .expect("unable to send private msg");
+            invoices
+                .iter()
+                .for_each(|invoice| self.insert_ar_invoice(invoice));
+        }
+    }
+
+    pub async fn sync_invoices(&self, id: &Contact, password: String) {
+        let client = self.contact_service.nostr_client(&id, password).await;
+        let gift_wrap_filter = nostr_sdk::Filter::new()
+            .pubkey(id.npub())
+            .kind(nostr_sdk::Kind::GiftWrap);
+        let events: Events = client
+            .fetch_events(gift_wrap_filter, Duration::from_secs(60))
+            .await
+            .expect("unable to fetch events");
+
+        for event in events {
+            event.verify().expect("unable to verify event");
+            match client.unwrap_gift_wrap(&event).await {
+                Ok(nostr_sdk::prelude::UnwrappedGift { rumor, sender }) => {
+                    //dbg!(&rumor.content);
+                    let (seller, mut invoices): (Contact, Vec<Invoice>) =
+                        serde_json::from_str(&rumor.content)
+                            .expect("rumor can't be deserialized to invoices");
+                    //dbg!(&seller);
+                    assert_eq!(&seller.npub(), &sender);
+                    self.contact_service.insert_event(&event);
+                    self.contact_service.insert_contact(&seller);
+                    //dbg!(&invoices);
+                    invoices.iter_mut().for_each(|inv| {
+                        assert_eq!(inv.seller(), sender);
+                        inv.add_event(event.id, Sent);
+                        //dbg!(&inv);
+                        if *&inv.status() == Sent {
+                            self.insert_ap_invoice(&inv)
+                        }
+                    })
+                }
+                Err(e) => {
+                    dbg!(e);
+                }
+            }
+        }
     }
 
     pub fn summary(&self, contact_service: &'db ContactService<'db>, invoice: &Invoice) {
@@ -96,7 +195,7 @@ pub struct Invoice {
     events: Vec<(EventId, Status)>,
 }
 
-#[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Copy, Clone)]
 pub enum Status {
     New,
     // sent from seller to buyer
@@ -144,8 +243,16 @@ impl Invoice {
         &self.number
     }
 
+    pub fn status(&self) -> Status {
+        self.status
+    }
+
     pub fn set_number(&mut self, number: String) {
         self.number = number;
+    }
+
+    pub fn set_status(&mut self, status: Status) {
+        self.status = status;
     }
 
     pub fn set_date(&mut self, date: DateTime<Utc>) {
@@ -206,8 +313,22 @@ impl Invoice {
         }
     }
 
+    pub fn items(&self) -> Vec<InvoiceItem> {
+        self.items.clone()
+    }
+
     pub fn total(&self) -> Decimal {
         self.items.iter().map(|i| i.unit_price * i.quantity).sum()
+    }
+
+    pub fn add_event(&mut self, event_id: EventId, status: Status) {
+        if !self.events.contains(&(event_id, status)) {
+            self.events.push((event_id, status));
+        }
+    }
+
+    pub fn events(&self) -> Vec<(EventId, Status)> {
+        self.events.clone()
     }
 }
 
