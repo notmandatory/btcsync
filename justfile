@@ -26,19 +26,38 @@ build: fmt
 test:
     cargo test
 
-# start regtest bitcoind in /tmp/bitcoind directory
+# start regtest and nostr daemons
+[group('dev')]
+start: start-regtest start-nostr
+
+# stop regtest and nostr daemons
+[group('dev')]
+stop: stop-regtest stop-nostr
+
+# clean app and nostr daemons data
+[group('dev')]
+clean: clean-app clean-nostr
+
+# start regtest bitcoind in default test data directory
 [group('regtest')]
-start-bitcoind:
+start-regtest:
     mkdir -p {{default_testdata}}/bitcoind; bitcoind -datadir={{default_testdata}}/bitcoind -regtest -server -fallbackfee=0.0002 -rpcallowip=0.0.0.0/0 -rpcbind=0.0.0.0 -blockfilterindex=1 -peerblockfilters=1 -daemon
+    @echo "Regtest bitcoind process started with PID: $(cat {{default_testdata}}/bitcoind/regtest/bitcoind.pid)"
 
 # stop regtest bitcoind
 [group('regtest')]
-stop-bitcoind:
-    pkill bitcoind
+stop-regtest:
+    #!/bin/bash
+    if [ -f "{{default_testdata}}/bitcoind/regtest/bitcoind.pid" ]; then
+        kill $(cat {{default_testdata}}/bitcoind/regtest/bitcoind.pid)
+        echo "Regtest bitcoind process stopped."
+    else
+        echo "Regtest bitcoind.pid file does not exist"
+    fi
 
-# stop and delete regtest bitcoind data
+# delete regtest bitcoind data
 [group('regtest')]
-clean-regtest: stop-bitcoind
+clean-regtest:
     rm -rf {{default_testdata}}/bitcoind
 
 # create a regtest wallet
@@ -96,18 +115,42 @@ send n address wallet=default_wallet:
 rpc command wallet=default_wallet:
     bitcoin-cli -named -datadir={{default_testdata}}/bitcoind -regtest -rpcwallet={{wallet}} {{command}}
 
-# remove test sqlite and redb data files
-[group('test')]
-clean-test:
-    rm test_data*/*.sqlite test_data*/*.redb
+# start nostr in default test data directory
+[group('nostr')]
+start-nostr:
+    @echo "Nostr relay starting"
+    nostr-rs-relay -c test-nostr-config.toml & echo $! > {{default_testdata}}/nostr/nostr.pid
+    @echo "Nostr process started with PID: $(cat {{default_testdata}}/nostr/nostr.pid)"
 
-# run with test data
-[group('test')]
+# stop nostr
+[group('nostr')]
+stop-nostr:
+    #!/bin/bash
+    if [ -f "{{default_testdata}}/nostr/nostr.pid" ]; then
+        kill $(cat {{default_testdata}}/nostr/nostr.pid)
+        rm -f {{default_testdata}}/nostr/nostr.pid
+        echo "Nostr process stopped."
+    else
+        echo "Nostr nostr.pid file does not exist"
+    fi
+
+# delete nostr data
+[group('nostr')]
+clean-nostr:
+    rm -f {{default_testdata}}/nostr/nostr.db
+
+# remove app sqlite and redb data files
+[group('app')]
+clean-app:
+    rm -f test_data*/*.sqlite test_data*/*.redb
+
+# run app with test data
+[group('app')]
 run *args:
     cargo run -- -c ./test_data/btcsync.toml -d ./test_data {{args}}
 
 # run with test data
-[group('test')]
+[group('app')]
 run2 *args:
-    cargo run -- -c ./test_data2/btcsync.toml -d ./test_data2 {{args}}
+    cargo run -- -c ./test_data/btcsync2.toml -d ./test_data2 {{args}}
 

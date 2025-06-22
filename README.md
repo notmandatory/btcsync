@@ -7,8 +7,8 @@
 1. `bitcoind`
 2. `bitcoin-cli`
 3. `nostr-rs-relay`
-3. `jq`
-4. `just`
+4. `jq`
+5. `just`
 
 ### Setup regtest bitcoind with `just` commands
 
