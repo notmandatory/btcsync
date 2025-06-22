@@ -26,6 +26,8 @@ exchange_fee_label = "BTC exchange fee"
 
 [wallets.app1]
 descriptor = "wpkh([9c8223b8/84h/1h/0h]tpubDDFrSQCJM8YCyNr1ghp7LxjyEZCsrCqMowdWN9oSMe5JbJSqy57r29cFS78RfmnMLVW4cTtJoU7oE92pHVtd8n3ywFX8sjTrPPVmyho8MD7/<0;1>/*)"
+required_signers = ["npub..."]
+optional_signers = ["npub..."]
 
 [banks.bank1]
 name = "Mercury Bank"

@@ -142,15 +142,15 @@ clean-nostr:
 # remove app sqlite and redb data files
 [group('app')]
 clean-app:
-    rm -f test_data*/*.sqlite test_data*/*.redb
+    rm -f test_data/*/*.sqlite test_data/*/*.redb
 
 # run app with test data
 [group('app')]
 run *args:
-    cargo run -- -c ./test_data/btcsync.toml -d ./test_data {{args}}
+    cargo run -- -c ./test_data/app1/btcsync.toml -d ./test_data/app1 {{args}}
 
 # run with test data
 [group('app')]
 run2 *args:
-    cargo run -- -c ./test_data/btcsync2.toml -d ./test_data2 {{args}}
+    cargo run -- -c ./test_data/app2/btcsync.toml -d ./test_data/app2 {{args}}
 

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
+use nostr_sdk::PublicKey;
 
 /// Default bitcoin wallet config, fiat currency and cost basis method and labels.
 #[derive(Debug, Deserialize, PartialEq, Eq, Clone)]
@@ -154,6 +155,8 @@ pub struct WalletConfig {
     pub descriptor: ExtendedDescriptor,
     pub fiat_config: Option<FiatConfig>,
     pub account_config: Option<AccountConfig>,
+    pub required_signers: Vec<PublicKey>,
+    pub optional_signers: Vec<PublicKey>,
 }
 
 impl WalletConfig {

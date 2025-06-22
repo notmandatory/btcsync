@@ -238,6 +238,9 @@ async fn main() {
                     });
                 });
             }
+            WalletSubCommand::Sig => {
+
+            }
         },
     }
 }

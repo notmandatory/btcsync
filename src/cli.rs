@@ -98,6 +98,8 @@ pub enum WalletSubCommand {
     Syn,
     /// Get wallet transactions
     Txs,
+    /// Add or remove signers
+    Sig,
 }
 
 pub fn string_input(prompt: &str) -> String {
