@@ -90,9 +90,8 @@ struct CoindeskHistoricalOhlcRequest {
 mod test {
     use super::*;
     use crate::config::Config;
-    use crate::cost_basis::db::CostBasisDb;
     use redb::Database;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
 
     #[test]
     #[ignore] // this should go into an integration test suite

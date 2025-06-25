@@ -47,13 +47,13 @@ impl<'db> BtcPaymentService<'db> {
         let date_time = Utc::now();
         let address_amounts = ap_invoices
             .iter()
-            .map(|invoice| {
+            .flat_map(|invoice| {
                 // TODO validate invoice should be paid
                 let total = invoice.total();
                 invoice
                     .payment_methods()
                     .iter()
-                    .map(|pm| match pm {
+                    .filter_map(|pm| match pm {
                         PaymentMethod::Bitcoin {
                             percent,
                             address,
@@ -81,9 +81,11 @@ impl<'db> BtcPaymentService<'db> {
                             dbg!(&total);
                             dbg!(&percent);
                             dbg!(&rate);
-                            let mut btc_amount = ((total * (percent/Decimal::from(100))) / rate).round_dp(8);
+                            let btc_amount =
+                                ((total * (percent / Decimal::from(100))) / rate).round_dp(8);
                             dbg!(&btc_amount);
-                            let btc_amount = btc_amount.to_f64()
+                            let btc_amount = btc_amount
+                                .to_f64()
                                 .expect("error converting decimal btc amount to f64");
                             dbg!(&btc_amount);
                             let amount = Amount::from_btc(btc_amount)
@@ -92,10 +94,8 @@ impl<'db> BtcPaymentService<'db> {
                         }
                         PaymentMethod::Wire { .. } => None,
                     })
-                    .flatten()
                     .collect::<Vec<_>>()
             })
-            .flatten()
             .collect::<Vec<_>>();
         // create psbt with output for invoice total to seller payment address
         let mut builder = wallet.build_tx();
@@ -103,7 +103,10 @@ impl<'db> BtcPaymentService<'db> {
         let psbt = builder.finish().expect("could not build psbt from wallet");
         dbg!(&psbt.to_string());
         // TODO add btc sell records??
-        let ap_invoice_ids = ap_invoices.iter().map(|invoice| (invoice.seller(),invoice.number().to_string())).collect();
+        let ap_invoice_ids = ap_invoices
+            .iter()
+            .map(|invoice| (invoice.seller(), invoice.number().to_string()))
+            .collect();
         BtcPaymentBatch {
             number: "PAY-???".to_string(),
             status: Status::New,
@@ -220,7 +223,7 @@ mod test {
             .expect("Failed to create wallet");
         let invoices = ["INV-001", "INV-002", "INV-003", "INV-004"].map(|num| {
             let AddressInfo {
-                index,
+                index: _,
                 address,
                 keychain: _,
             } = seller_wallet.reveal_next_address(KeychainKind::External);

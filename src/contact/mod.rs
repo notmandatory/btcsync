@@ -126,7 +126,7 @@ impl Contact {
     }
 
     pub fn npub(&self) -> PublicKey {
-        self.npub.clone()
+        self.npub
     }
 
     pub fn relays(&self) -> &[String] {
@@ -198,16 +198,14 @@ fn decrypt_nsec(encrypted_nsec: &[u8], password: &str) -> Option<SecretKey> {
     // Derive a key from the password
     let mut key = [0u8; 32]; // AES-256 requires a 32-byte key
     let iterations = NonZeroU32::new(100_000).expect("Iteration count must be non-zero");
-    pbkdf2::<Hmac<Sha256>>(password.as_bytes(), &salt, iterations.get(), &mut key).unwrap();
+    pbkdf2::<Hmac<Sha256>>(password.as_bytes(), salt, iterations.get(), &mut key).unwrap();
 
     // Decrypt the secret key
     let cipher = Aes256GcmSiv::new(Key::<Aes256GcmSiv>::from_slice(&key));
     let decrypted_key = cipher.decrypt(Nonce::from_slice(nonce), encrypted_key).ok();
 
     // Convert bytes back to SecretKey
-    decrypted_key
-        .map(|k| SecretKey::from_slice(&k).ok())
-        .flatten()
+    decrypted_key.and_then(|k| SecretKey::from_slice(&k).ok())
 }
 
 #[cfg(test)]
@@ -220,7 +218,7 @@ mod test {
         let keys = Keys::generate();
         let nsec = keys.secret_key();
         let password = "test_password";
-        let nsec_enc = encrypt_nsec(&nsec, password);
+        let nsec_enc = encrypt_nsec(nsec, password);
         let recovered_nsec = decrypt_nsec(&nsec_enc, password).unwrap();
         dbg!(recovered_nsec.to_bech32().unwrap());
         let recovered_keys = Keys::new(recovered_nsec);

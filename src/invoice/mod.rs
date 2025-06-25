@@ -8,11 +8,11 @@ use crate::contact::{Contact, ContactService};
 use crate::cost_basis::ExchangeRateSource;
 use crate::invoice::Status::Sent;
 use crate::invoice::db::InvoiceDb;
+use bdk_wallet::bitcoin::Address;
 use bdk_wallet::bitcoin::address::NetworkUnchecked;
-use bdk_wallet::bitcoin::{Address, OutPoint};
 use chrono::{DateTime, TimeDelta, Utc};
 use nostr_sdk::prelude::Events;
-use nostr_sdk::{EventId, PublicKey, ToBech32};
+use nostr_sdk::{PublicKey, ToBech32};
 use redb::Database;
 use rust_decimal::Decimal;
 use rust_decimal::prelude::Zero;
@@ -54,31 +54,28 @@ impl<'db> InvoiceService<'db> {
         self.db.get_ap_invoices()
     }
 
-    pub fn get_ap_invoice<S: Into<String>>(&self, seller: &PublicKey, number: S) -> Option<Invoice> {
+    pub fn get_ap_invoice<S: Into<String>>(
+        &self,
+        seller: &PublicKey,
+        number: S,
+    ) -> Option<Invoice> {
         self.db.get_ap_invoice(seller, number)
     }
 
-    pub async fn send_ar_invoices(
-        &self,
-        id: &Contact,
-        mut invoices: Vec<Invoice>,
-        password: String,
-    ) {
-        let client = self.contact_service.nostr_client(&id, password).await;
+    pub async fn send_ar_invoices(&self, id: &Contact, invoices: Vec<Invoice>, password: String) {
+        let client = self.contact_service.nostr_client(id, password).await;
         // group invoices by buyer npubs and send in single event per buyer
         // also set status to sent, but don't persist until after sending
-        let mut grouped_invoices =
-            invoices
-                .into_iter()
-                .fold(HashMap::new(), |mut acc, mut invoice| {
-                    invoice.set_status(Sent);
-                    acc.entry(invoice.buyer().clone())
-                        .or_insert_with(Vec::new)
-                        .push(invoice);
-                    acc
-                });
+        let grouped_invoices = invoices.into_iter().fold(
+            HashMap::new(),
+            |mut acc: HashMap<PublicKey, Vec<Invoice>>, mut invoice| {
+                invoice.set_status(Sent);
+                acc.entry(invoice.buyer()).or_default().push(invoice);
+                acc
+            },
+        );
         // send groups of invoices from seller to buyer
-        for (buyer, mut invoices) in grouped_invoices {
+        for (buyer, invoices) in grouped_invoices {
             let invoice_tags: Vec<String> = invoices
                 .iter()
                 .map(|invoice| {
@@ -109,7 +106,7 @@ impl<'db> InvoiceService<'db> {
     }
 
     pub async fn sync_invoices(&self, id: &Contact, password: String) {
-        let client = self.contact_service.nostr_client(&id, password).await;
+        let client = self.contact_service.nostr_client(id, password).await;
         let gift_wrap_filter = nostr_sdk::Filter::new()
             .pubkey(id.npub())
             .kind(nostr_sdk::Kind::GiftWrap);
@@ -134,8 +131,8 @@ impl<'db> InvoiceService<'db> {
                     invoices.iter_mut().for_each(|inv| {
                         assert_eq!(inv.seller(), sender);
                         //dbg!(&inv);
-                        if *&inv.status() == Sent {
-                            self.insert_ap_invoice(&inv)
+                        if inv.status() == Sent {
+                            self.insert_ap_invoice(inv)
                         }
                     })
                 }

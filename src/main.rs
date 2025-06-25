@@ -2,17 +2,22 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 #![doc = include_str!("../README.md")]
 
+use crate::bill_pay::BtcPaymentService;
 use crate::bitcoin::{TxDetails, TxStatus, TxType};
-use crate::cli::{CliOpts, CliSubCommand, ContactSubCommand, InvoiceSubCommand, WalletSubCommand, bank_input, identity_input, invoice_input, new_contact_input, new_identity_input, password_input, select_invoices_input, wallet_address_input, BillPaySubCommand, wallet_name_input, decimal_input, u32_input};
+use crate::cli::{
+    BillPaySubCommand, CliOpts, CliSubCommand, ContactSubCommand, InvoiceSubCommand,
+    WalletSubCommand, bank_input, identity_input, invoice_input, new_contact_input,
+    new_identity_input, password_input, select_invoices_input, u32_input, wallet_address_input,
+    wallet_name_input,
+};
 use crate::config::Config;
-use crate::contact::{Contact, ContactService};
+use crate::contact::ContactService;
 use crate::cost_basis::{
     BtcBuy, CostBasisMethod, ExchangeRate, calc_btc_sell_by_lots_average,
     calc_btc_sell_by_lots_in_order,
 };
 use crate::cost_basis::{CostBasisService, get_day_open};
-use crate::invoice::Status::Sent;
-use crate::invoice::{Invoice, InvoiceService};
+use crate::invoice::InvoiceService;
 use bdk_bitcoind_rpc::Emitter;
 use bdk_bitcoind_rpc::bitcoincore_rpc::{Auth, Client, RpcApi};
 use bdk_wallet::KeychainKind::{External, Internal};
@@ -25,9 +30,7 @@ use clap::Parser;
 use dialoguer::Confirm;
 use dialoguer::theme::ColorfulTheme;
 use log::info;
-use nostr_sdk::Keys;
 use nostr_sdk::ToBech32;
-use nostr_sdk::prelude::Events;
 use redb::Database;
 use rust_decimal::Decimal;
 use rust_decimal::prelude::FromPrimitive;
@@ -35,8 +38,6 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
-use std::time::Duration;
-use crate::bill_pay::BtcPaymentService;
 
 mod bill_pay;
 mod bitcoin;
@@ -59,7 +60,7 @@ async fn main() {
     let data_dir = &cli_opts.data_dir;
 
     // create the data directory if it doesn't exist
-    fs::create_dir_all(&data_dir).expect("Failed to create data directory");
+    fs::create_dir_all(data_dir).expect("Failed to create data directory");
 
     // load or create wallets
     let mut wallets = load_or_create_wallets(&config, data_dir);
@@ -74,7 +75,7 @@ async fn main() {
     info!("database: {}", &db_file.display());
     let db = Database::create(db_file).expect("failed to create database");
     let cost_basis_service = CostBasisService::new(&db);
-    let mut contact_service = ContactService::new(&db);
+    let contact_service = ContactService::new(&db);
     let invoice_service = InvoiceService::new(&db);
     let btc_payment_service = BtcPaymentService::new(&db);
 
@@ -131,7 +132,7 @@ async fn main() {
                 let identities = contact_service.get_identities();
                 let contacts = contact_service.get_contacts();
                 let bank_config_fn = || bank_input(&config);
-                let new_address_fn = || wallet_address_input(&mut wallets, &data_dir);
+                let new_address_fn = || wallet_address_input(&mut wallets, data_dir);
                 let invoice_number_fn =
                     |date: DateTime<Utc>| invoice_service.next_ar_invoice_number(date);
                 let invoice = invoice_input(
@@ -162,7 +163,7 @@ async fn main() {
                 let password = password_input(&prompt);
 
                 let ar_invoices = invoice_service.get_ar_invoices();
-                let invoices = select_invoices_input(&id, ar_invoices);
+                let invoices = select_invoices_input(ar_invoices);
                 // send AR invoices
                 invoice_service
                     .send_ar_invoices(&id, invoices, password)
@@ -182,11 +183,12 @@ async fn main() {
             }
             BillPaySubCommand::New => {
                 let ap_invoices = invoice_service.get_ap_invoices();
-                let invoices = select_invoices_input(&id, ap_invoices);
+                let invoices = select_invoices_input(ap_invoices);
                 let wallet_name = wallet_name_input(&wallets);
                 let wallet = wallets.get_mut(&wallet_name).unwrap();
                 let fee_rate = u32_input("fee rate", 1, 200);
-                let fee_rate = FeeRate::from_sat_per_vb(fee_rate as u64).expect("error converting fee to sat per vb");
+                let fee_rate = FeeRate::from_sat_per_vb(fee_rate as u64)
+                    .expect("error converting fee to sat per vb");
                 btc_payment_service.new_batch(&config, wallet, wallet_name, fee_rate, invoices);
             }
             BillPaySubCommand::Exp => {
@@ -234,7 +236,7 @@ async fn main() {
                     let mut wallet_txs = wallet.transactions().collect::<Vec<_>>();
                     wallet_txs.sort_by_key(|wallet_tx| wallet_tx.chain_position);
                     wallet_txs.iter().rev().for_each(|wallet_tx| {
-                        let tx_details = TxDetails::new(&wallet, wallet_tx);
+                        let tx_details = TxDetails::new(wallet, wallet_tx);
                         match tx_details.tx_type {
                             TxType::Received(amount) => {
                                 println!(
@@ -274,7 +276,7 @@ fn short_txid(tx: &Transaction) -> String {
 
 fn sync_wallets(
     config: &Config,
-    data_dir: &PathBuf,
+    data_dir: &Path,
     wallets: &mut HashMap<String, PersistedWallet<Connection>>,
     cost_basis_service: &CostBasisService,
 ) {
@@ -303,9 +305,9 @@ fn sync_wallets(
         blockchain_info.chain, blockchain_info.best_block_hash, blockchain_info.blocks,
     );
 
-    wallets.iter_mut().for_each(|(name, mut wallet)| {
+    wallets.iter_mut().for_each(|(name, wallet)| {
         print!("Syncing {}...", name);
-        rpc_sync_wallet(&mut wallet, &rpc_client);
+        rpc_sync_wallet(wallet, &rpc_client);
         let mut conn = open_sqlite_connection(data_dir, name);
         wallet.persist(&mut conn).unwrap();
         // create missing BtcBuy and BtcSell lots
@@ -314,11 +316,8 @@ fn sync_wallets(
         wallet_txs.sort_by_key(|wallet_tx| wallet_tx.chain_position);
         wallet_txs
             .iter()
-            .map(|wallet_tx| TxDetails::new(&wallet, wallet_tx))
-            .filter(|tx_details| match tx_details.tx_status {
-                TxStatus::Confirmed { .. } => true,
-                _ => false,
-            })
+            .map(|wallet_tx| TxDetails::new(wallet, wallet_tx))
+            .filter(|tx_detail| matches!(tx_detail.tx_status, TxStatus::Confirmed { .. }))
             .for_each(|tx_details| {
                 match tx_details.tx_type {
                     TxType::Received(amount) => {
@@ -335,7 +334,7 @@ fn sync_wallets(
                             let coindesk_apikey = config.coindesk_apikey();
                             // get exchange rate for date_time and rate source
                             let rate = get_day_open(
-                                &cost_basis_service,
+                                cost_basis_service,
                                 coindesk_apikey,
                                 currency,
                                 date_time,
@@ -365,7 +364,7 @@ fn sync_wallets(
                             let coindesk_apikey = config.coindesk_apikey();
                             // get exchange rate for date_time and rate source
                             let rate = get_day_open(
-                                &cost_basis_service,
+                                cost_basis_service,
                                 coindesk_apikey,
                                 currency,
                                 date_time,
@@ -377,7 +376,7 @@ fn sync_wallets(
                             };
                             let txid_ref = tx_details.tx.compute_txid().to_string();
                             match config.fiat(name).cost_basis {
-                                CostBasisMethod::FIFO => {
+                                CostBasisMethod::Fifo => {
                                     let fifo_btc_buys = cost_basis_service
                                         .get_btc_buy_in_order_for_amount(amount, true);
                                     let (updated_btc_buys, btc_sell) =
@@ -401,7 +400,7 @@ fn sync_wallets(
                                         },
                                     );
                                 }
-                                CostBasisMethod::LIFO => {
+                                CostBasisMethod::Lifo => {
                                     let lifo_btc_buys = cost_basis_service
                                         .get_btc_buy_in_order_for_amount(amount, false);
                                     let (updated_btc_buys, btc_sell) =
@@ -425,7 +424,7 @@ fn sync_wallets(
                                         },
                                     );
                                 }
-                                CostBasisMethod::AVERAGE => {
+                                CostBasisMethod::Average => {
                                     let all_btc_buys = cost_basis_service.get_all_btc_buy();
                                     let btc_sell = calc_btc_sell_by_lots_average(
                                         date_time,
@@ -534,7 +533,7 @@ fn sync_wallets(
 //     }
 // }
 
-fn open_sqlite_connection(data_dir: &PathBuf, name: &str) -> Connection {
+fn open_sqlite_connection(data_dir: &Path, name: &str) -> Connection {
     let wallet_file = PathBuf::from_str(&[name, ".sqlite"].concat()).unwrap();
     let wallet_file = data_dir.join(wallet_file);
     Connection::open(wallet_file).expect("Failed to open wallet database")
@@ -542,7 +541,14 @@ fn open_sqlite_connection(data_dir: &PathBuf, name: &str) -> Connection {
 
 fn rpc_sync_wallet(wallet: &mut PersistedWallet<Connection>, rpc_client: &Client) {
     let wallet_tip: CheckPoint = wallet.latest_checkpoint();
-    let mut emitter = Emitter::new(rpc_client, wallet_tip.clone(), wallet_tip.height());
+    let mut emitter = Emitter::new(
+        rpc_client,
+        wallet_tip.clone(),
+        wallet_tip.height(),
+        wallet
+            .transactions()
+            .filter(|tx| tx.chain_position.is_unconfirmed()),
+    );
 
     while let Some(block) = emitter.next_block().unwrap() {
         //print!("{} ", block.block_height());
@@ -550,19 +556,20 @@ fn rpc_sync_wallet(wallet: &mut PersistedWallet<Connection>, rpc_client: &Client
             .apply_block_connected_to(&block.block, block.block_height(), block.connected_to())
             .unwrap();
     }
-    let mempool_emissions: Vec<(Transaction, u64)> = emitter.mempool().unwrap();
-    wallet.apply_unconfirmed_txs(mempool_emissions);
+    let mempool_event = emitter.mempool().unwrap();
+    wallet.apply_evicted_txs(mempool_event.evicted_ats());
+    wallet.apply_unconfirmed_txs(mempool_event.new_txs);
 }
 
 fn load_or_create_wallets(
     config: &Config,
-    data_dir: &PathBuf,
+    data_dir: &Path,
 ) -> HashMap<String, PersistedWallet<Connection>> {
     config
         .wallets()
         .iter()
         .map(|(name, wallet_config)| {
-            let mut conn = open_sqlite_connection(&data_dir, &name);
+            let mut conn = open_sqlite_connection(data_dir, name);
             let descriptors = wallet_config.descriptors();
             let wallet_opt = Wallet::load()
                 .descriptor(External, Some(descriptors[0].clone()))

@@ -5,8 +5,7 @@ mod coindesk;
 mod db;
 
 use crate::cost_basis::db::CostBasisDb;
-use CostBasisMethod::{AVERAGE, FIFO, LIFO};
-use CurrencyCode::*;
+use CostBasisMethod::{Average, Fifo, Lifo};
 use bdk_wallet::bitcoin::Amount;
 use chrono::{DateTime, Utc};
 pub use coindesk::*;
@@ -156,21 +155,21 @@ pub fn calc_btc_sell_by_lots_average(
 /// https://en.wikipedia.org/wiki/ISO_4217
 #[derive(Debug, Serialize, Deserialize, PartialOrd, Ord, PartialEq, Eq, Clone, Copy)]
 pub enum CurrencyCode {
-    ARS = 032,
-    AUD = 036,
-    BRL = 986,
-    CAD = 124,
-    CHF = 756,
-    EUR = 978,
-    JPY = 392,
-    USD = 840,
+    Ars = 32,
+    Aud = 36,
+    Brl = 986,
+    Cad = 124,
+    Chf = 756,
+    Eur = 978,
+    Jpy = 392,
+    Usd = 840,
 }
 
 impl CurrencyCode {
     /// Decimal points.
     pub fn scale(&self) -> u32 {
         match &self {
-            JPY => 0,
+            CurrencyCode::Jpy => 0,
             _ => 2,
         }
     }
@@ -210,19 +209,19 @@ impl Debug for ExchangeRate {
 /// Fiat cost basis method.
 #[derive(Debug, Deserialize, PartialOrd, Ord, PartialEq, Eq, Clone, Copy)]
 pub enum CostBasisMethod {
-    FIFO,
-    LIFO,
-    AVERAGE,
+    Fifo,
+    Lifo,
+    Average,
 }
 
 impl FromStr for CostBasisMethod {
     type Err = String;
     fn from_str(method: &str) -> Result<Self, Self::Err> {
         match method {
-            "FIFO" => Ok(FIFO),
-            "LIFO" => Ok(LIFO),
-            "AVERAGE" => Ok(AVERAGE),
-            _ => Err(format!("Invalid cost basis method: {}", method).into()),
+            "Fifo" => Ok(Fifo),
+            "Lifo" => Ok(Lifo),
+            "Average" => Ok(Average),
+            _ => Err(format!("Invalid cost basis method: {}", method)),
         }
     }
 }
@@ -318,6 +317,7 @@ pub enum ExchangeRateSource {
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::cost_basis::CurrencyCode::Usd;
     use redb::Database;
     use std::collections::VecDeque;
     use tempfile::NamedTempFile;
@@ -328,7 +328,7 @@ mod test {
                 .unwrap()
                 .to_utc(),
             Amount::from_btc(1.0).unwrap(),
-            ExchangeRate::new(USD, Decimal::from(50_000), Default::default()),
+            ExchangeRate::new(Usd, Decimal::from(50_000), Default::default()),
             "txid0".to_string(),
         );
         let buy_1 = BtcBuy::new(
@@ -336,7 +336,7 @@ mod test {
                 .unwrap()
                 .to_utc(),
             Amount::from_btc(0.5).unwrap(),
-            ExchangeRate::new(USD, Decimal::from(60_000), Default::default()),
+            ExchangeRate::new(Usd, Decimal::from(60_000), Default::default()),
             "txid1".to_string(),
         );
         let buy_2 = BtcBuy::new(
@@ -344,7 +344,7 @@ mod test {
                 .unwrap()
                 .to_utc(),
             Amount::from_btc(2.0).unwrap(),
-            ExchangeRate::new(USD, Decimal::from(40_000), Default::default()),
+            ExchangeRate::new(Usd, Decimal::from(40_000), Default::default()),
             "txid2".to_string(),
         );
 
@@ -374,7 +374,7 @@ mod test {
                 .unwrap()
                 .to_utc(),
             amount,
-            ExchangeRate::new(USD, Decimal::from(65_000), ExchangeRateSource::default()),
+            ExchangeRate::new(Usd, Decimal::from(65_000), ExchangeRateSource::default()),
             "test_spend_0",
             fifo_btc_buys_for_amount,
         );
@@ -395,7 +395,7 @@ mod test {
                 .unwrap()
                 .to_utc(),
             amount,
-            ExchangeRate::new(USD, Decimal::from(65_000), ExchangeRateSource::default()),
+            ExchangeRate::new(Usd, Decimal::from(65_000), ExchangeRateSource::default()),
             "test_spend_0",
             lifo_btc_buys_for_amount,
         );
@@ -415,7 +415,7 @@ mod test {
                 .unwrap()
                 .to_utc(),
             Amount::from_btc(1.25).unwrap(),
-            ExchangeRate::new(USD, Decimal::from(65_000), ExchangeRateSource::default()),
+            ExchangeRate::new(Usd, Decimal::from(65_000), ExchangeRateSource::default()),
             "test_spend_0",
             all_btc_buys,
         );

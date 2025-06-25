@@ -5,7 +5,7 @@ use crate::contact::db::NPubBytes;
 use crate::invoice::Invoice;
 use bdk_wallet::bitcoin::Address;
 use chrono::{DateTime, Datelike, Utc};
-use nostr_sdk::{Event, EventId, PublicKey};
+use nostr_sdk::PublicKey;
 use redb::{Database, ReadableTable, TableDefinition};
 
 // seller, number -> invoice
@@ -143,14 +143,12 @@ impl<'db> InvoiceDb<'db> {
             .get(address.to_string())
             .expect("failed to get invoice id by address")
             .map(|a| a.value());
-        invoice_id
-            .map(|id| {
-                invoice_id_table
-                    .get(id)
-                    .expect("failed to get invoice id")
-                    .map(|invoice| invoice.value())
-            })
-            .flatten()
+        invoice_id.and_then(|id| {
+            invoice_id_table
+                .get(id)
+                .expect("failed to get invoice id")
+                .map(|invoice| invoice.value())
+        })
     }
 
     pub fn insert_ap_invoice(&self, invoice: &Invoice) {

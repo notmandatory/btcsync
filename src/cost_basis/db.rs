@@ -89,7 +89,7 @@ impl<'db> CostBasisDb<'db> {
             .get(day_timestamp)
             .expect("failed to get day price")
             .map(|ag| ag.value())
-            .map(|price_buf| Decimal::deserialize(price_buf))
+            .map(Decimal::deserialize)
     }
 
     pub fn insert_day_open_prices(&self, prices: Vec<(DateTime<Utc>, Decimal)>) {
@@ -459,13 +459,12 @@ mod test {
             .to_path_buf();
         let db = Database::create(temp_db_file).expect("failed to create database");
         let cost_basis_db = CostBasisDb::new(&db);
-        let mut test_btc_buys = test_btc_buys();
+        let test_btc_buys = test_btc_buys();
         test_btc_buys.iter().for_each(|(_btc_buy_id, btc_buy)| {
             cost_basis_db.new_btc_buy(btc_buy.clone());
             let btc_buy_ref = cost_basis_db.get_btc_buy_with_ref(&btc_buy.reference);
             assert!(btc_buy_ref.is_some());
         });
-        let read_tx = db.begin_read().expect("failed to begin read transaction");
         dbg!(cost_basis_db.get_all_btc_buy());
         dbg!(cost_basis_db.get_btc_buy_in_order_for_amount(Amount::from_btc(1.25).unwrap(), false));
         dbg!(cost_basis_db.get_btc_buy_in_order_for_amount(Amount::from_btc(1.25).unwrap(), true));
@@ -484,7 +483,7 @@ mod test {
             Utc::now(),
             Amount::from_btc(1.25).unwrap(),
             ExchangeRate::new(
-                CurrencyCode::USD,
+                CurrencyCode::Usd,
                 Decimal::from(80_000),
                 ExchangeRateSource::CoindeskDayOpen,
             ),
@@ -492,14 +491,14 @@ mod test {
                 from: Utc::now(),
                 to: Utc::now(),
                 exchange_rate: ExchangeRate::new(
-                    CurrencyCode::USD,
+                    CurrencyCode::Usd,
                     Decimal::from(60_000),
                     ExchangeRateSource::CoindeskDayOpen,
                 ),
             },
             "Test Sell".into(),
         );
-        let (btc_sell_id, btc_sell) = {
+        let (_btc_sell_id, btc_sell) = {
             let (btc_sell_id, btc_sell) = cost_basis_db.new_btc_sell(btc_sell);
             (btc_sell_id, btc_sell)
         };

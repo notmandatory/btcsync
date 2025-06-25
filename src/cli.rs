@@ -17,7 +17,7 @@ use rust_decimal::Decimal;
 use rust_decimal::prelude::FromPrimitive;
 use std::collections::HashMap;
 use std::fmt::Display;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(PartialEq, Clone, Debug, Parser)]
 #[command(version, about, long_about = None)]
@@ -139,7 +139,7 @@ pub fn password_input(prompt: &str) -> String {
         .expect("invalid input string")
 }
 
-pub fn string_select_input(prompt: &str, items: &Vec<String>) -> String {
+pub fn string_select_input(prompt: &str, items: &[String]) -> String {
     let selected = Select::with_theme(&ColorfulTheme::default())
         .with_prompt(prompt)
         .items(items)
@@ -299,7 +299,11 @@ pub fn invoice_item_input() -> InvoiceItem {
 }
 
 pub fn bank_input(config: &Config) -> BankConfig {
-    let bank_names = config.banks().keys().map(|k| k.to_string()).collect();
+    let bank_names = config
+        .banks()
+        .keys()
+        .map(|k| k.to_string())
+        .collect::<Vec<String>>();
     let bank_name = string_select_input("Bank Name", &bank_names);
     config
         .banks()
@@ -310,9 +314,12 @@ pub fn bank_input(config: &Config) -> BankConfig {
 
 pub fn wallet_address_input(
     wallets: &mut HashMap<String, PersistedWallet<Connection>>,
-    data_dir: &PathBuf,
+    data_dir: &Path,
 ) -> Address {
-    let wallet_names = wallets.keys().map(|k| k.to_string()).collect();
+    let wallet_names = wallets
+        .keys()
+        .map(|k| k.to_string())
+        .collect::<Vec<String>>();
     let wallet_name = string_select_input("Wallet Name", &wallet_names);
     let wallet = wallets.get_mut(&wallet_name).expect("invalid wallet name");
     let address = wallet.reveal_next_address(KeychainKind::External).address;
@@ -394,10 +401,10 @@ impl Display for InvoiceNumber {
     }
 }
 
-pub fn select_invoices_input(id: &Contact, ar_invoices: Vec<Invoice>) -> Vec<Invoice> {
+pub fn select_invoices_input(ar_invoices: Vec<Invoice>) -> Vec<Invoice> {
     let invoice_nums = ar_invoices
         .into_iter()
-        .map(|inv| InvoiceNumber(inv))
+        .map(InvoiceNumber)
         .collect::<Vec<_>>();
     let selections = MultiSelect::with_theme(&ColorfulTheme::default())
         .with_prompt("invoices")
@@ -407,7 +414,7 @@ pub fn select_invoices_input(id: &Contact, ar_invoices: Vec<Invoice>) -> Vec<Inv
     invoice_nums
         .into_iter()
         .enumerate()
-        .filter(|(index, _inv_num)| selections.contains(&index))
+        .filter(|(index, _inv_num)| selections.contains(index))
         .map(|(_index, inv_num)| inv_num.0)
         .collect()
 }
@@ -434,10 +441,7 @@ pub fn contact_input(
     mut contacts: Vec<Contact>,
 ) -> Contact {
     contacts.retain(|c| !identities.contains(c));
-    let selections = contacts
-        .into_iter()
-        .map(|c| ContactName(c))
-        .collect::<Vec<_>>();
+    let selections = contacts.into_iter().map(ContactName).collect::<Vec<_>>();
     let selection = FuzzySelect::with_theme(&ColorfulTheme::default())
         .with_prompt(prompt)
         .items(&selections[..])
@@ -448,9 +452,10 @@ pub fn contact_input(
     selections[selection].0.clone()
 }
 
-pub fn wallet_name_input(
-    wallets: &HashMap<String, PersistedWallet<Connection>>,
-) -> String {
-    let wallet_names = wallets.keys().map(|k| k.to_string()).collect();
+pub fn wallet_name_input(wallets: &HashMap<String, PersistedWallet<Connection>>) -> String {
+    let wallet_names = wallets
+        .keys()
+        .map(|k| k.to_string())
+        .collect::<Vec<String>>();
     string_select_input("Wallet Name", &wallet_names)
 }

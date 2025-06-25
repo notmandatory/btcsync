@@ -67,7 +67,7 @@ impl<'db> ContactDb<'db> {
                 .open_table(IDENTITY_NSEC_NPUB_TABLE)
                 .expect("failed to open identities nsec npub table");
 
-            let enc_nsec = encrypt_nsec(&nsec, password);
+            let enc_nsec = encrypt_nsec(nsec, password);
             identity_table
                 .insert(&contact.npub.to_bytes(), &enc_nsec)
                 .expect("failed to insert identity into identity table");
@@ -120,8 +120,7 @@ impl<'db> ContactDb<'db> {
             .get(npub.to_bytes())
             .expect("failed to get identity item")
             .map(|i| i.value())
-            .map(|es| decrypt_nsec(&es, password))
-            .flatten()
+            .and_then(|es| decrypt_nsec(&es, password))
     }
 
     pub fn get_contact(&self, npub: &PublicKey) -> Option<Contact> {
