@@ -185,7 +185,11 @@ impl<'db> InvoiceDb<'db> {
         self.get_invoices(AR_INVOICE_ID_TABLE)
     }
 
-    pub fn get_ap_invoice<S: Into<String>>(&self, seller: PublicKey, number: S) -> Option<Invoice> {
+    pub fn get_ap_invoice<S: Into<String>>(
+        &self,
+        seller: &PublicKey,
+        number: S,
+    ) -> Option<Invoice> {
         self.get_invoice((seller.to_bytes(), number.into()), AP_INVOICE_ID_TABLE)
     }
 
@@ -268,8 +272,9 @@ impl redb::Value for Invoice {
 }
 
 #[cfg(test)]
-mod tests {
+mod test {
     use super::*;
+    use crate::cost_basis::ExchangeRateSource::CoindeskDayOpen;
     use crate::invoice::{DueDate, InvoiceItem, PaymentMethod};
     use bdk_wallet::bitcoin::Address;
     use chrono::{TimeDelta, Utc};
@@ -293,6 +298,7 @@ mod tests {
         let payment_methods = [PaymentMethod::Bitcoin {
             percent: Decimal::new(100, 0),
             address: address.clone(),
+            source: CoindeskDayOpen,
         }];
         let items = [InvoiceItem::new(
             Decimal::new(200, 2),
@@ -329,6 +335,7 @@ mod tests {
             address: Address::from_str("tb1q2cafseyjlfmp4z6wj4klwuuxckwp7vddxyjeu4")
                 .unwrap()
                 .assume_checked(),
+            source: CoindeskDayOpen,
         }];
         let items = [InvoiceItem::new(
             Decimal::new(200, 2),
@@ -352,14 +359,14 @@ mod tests {
         dbg!(&new_invoice.total());
         let seller_keys = Keys::generate();
 
-        let get_invoice = invoice_db.get_ap_invoice(seller_keys.public_key, "INV-2025-06-00001");
+        let get_invoice = invoice_db.get_ap_invoice(&seller_keys.public_key, "INV-2025-06-00001");
         dbg!(&get_invoice);
 
         let mut updated_invoice = new_invoice.clone();
         updated_invoice.set_memo("new updated memo.");
         invoice_db.insert_ap_invoice(&updated_invoice);
         let get_updated_invoice =
-            invoice_db.get_ap_invoice(seller_keys.public_key, "INV-2025-06-00001");
+            invoice_db.get_ap_invoice(&seller_keys.public_key, "INV-2025-06-00001");
         dbg!(&get_updated_invoice);
         dbg!(&updated_invoice.due_date());
     }
@@ -377,6 +384,7 @@ mod tests {
             address: Address::from_str("tb1q2cafseyjlfmp4z6wj4klwuuxckwp7vddxyjeu4")
                 .unwrap()
                 .assume_checked(),
+            source: CoindeskDayOpen,
         }];
         let items = [InvoiceItem::new(
             Decimal::new(200, 2),
@@ -397,7 +405,7 @@ mod tests {
         );
         invoice_db.insert_ap_invoice(&new_invoice);
         dbg!(&new_invoice);
-        let get_invoice = invoice_db.get_ap_invoice(seller_keys.public_key, "INV-2025-06-00001");
+        let get_invoice = invoice_db.get_ap_invoice(&seller_keys.public_key, "INV-2025-06-00001");
         dbg!(&get_invoice);
     }
 

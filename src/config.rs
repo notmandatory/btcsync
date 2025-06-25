@@ -4,11 +4,11 @@
 use crate::cost_basis::{CostBasisMethod, CurrencyCode, ExchangeRateSource};
 use bdk_wallet::bitcoin::Network;
 use bdk_wallet::descriptor::ExtendedDescriptor;
+use nostr_sdk::PublicKey;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
-use nostr_sdk::PublicKey;
 
 /// Default bitcoin wallet config, fiat currency and cost basis method and labels.
 #[derive(Debug, Deserialize, PartialEq, Eq, Clone)]

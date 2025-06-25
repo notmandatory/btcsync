@@ -211,7 +211,7 @@ fn decrypt_nsec(encrypted_nsec: &[u8], password: &str) -> Option<SecretKey> {
 }
 
 #[cfg(test)]
-pub mod test {
+mod test {
     use crate::contact::{decrypt_nsec, encrypt_nsec};
     use nostr_sdk::{Keys, ToBech32};
 

@@ -115,6 +115,15 @@ send n address wallet=default_wallet:
 rpc command wallet=default_wallet:
     bitcoin-cli -named -datadir={{default_testdata}}/bitcoind -regtest -rpcwallet={{wallet}} {{command}}
 
+sign psbt wallet=default_wallet:
+    bitcoin-cli -named -datadir={{default_testdata}}/bitcoind -regtest -rpcwallet={{wallet}} walletprocesspsbt psbt={{psbt}}
+
+finalize psbt wallet=default_wallet:
+    bitcoin-cli -named -datadir={{default_testdata}}/bitcoind -regtest -rpcwallet={{wallet}} finalizepsbt psbt={{psbt}} extract=true
+
+broadcast tx wallet=default_wallet:
+    bitcoin-cli -named -datadir={{default_testdata}}/bitcoind -regtest -rpcwallet={{wallet}} sendrawtransaction {{tx}}
+
 # start nostr in default test data directory
 [group('nostr')]
 start-nostr:

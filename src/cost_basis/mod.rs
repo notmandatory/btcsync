@@ -84,11 +84,15 @@ pub fn calc_btc_sell_by_lots_in_order(
         if let Some((buy_id, btc_buy)) = btc_buys_iter.next() {
             if btc_buy.remaining_btc >= diff {
                 found_total += diff;
-                btc_lots_sold.push((*buy_id, diff, btc_buy.exchange_rate));
+                btc_lots_sold.push((*buy_id, diff, btc_buy.exchange_rate.clone()));
                 btc_buy.remaining_btc -= diff;
             } else if btc_buy.remaining_btc > Amount::ZERO {
                 found_total += btc_buy.remaining_btc;
-                btc_lots_sold.push((*buy_id, btc_buy.remaining_btc, btc_buy.exchange_rate));
+                btc_lots_sold.push((
+                    *buy_id,
+                    btc_buy.remaining_btc,
+                    btc_buy.exchange_rate.clone(),
+                ));
                 btc_buy.remaining_btc = Amount::ZERO;
             }
         }
@@ -131,7 +135,7 @@ pub fn calc_btc_sell_by_lots_average(
     let average_exchange_rate = ExchangeRate::new(
         exchange_rate.currency,
         fiat_paid / btc_bought,
-        ExchangeRateSource::BtcBuysAverage,
+        ExchangeRateSource::Custom("Average of Buy Lots".to_string()),
     );
 
     let cost_basis = CostBasis::Average {
@@ -173,7 +177,7 @@ impl CurrencyCode {
 }
 
 /// Fiat exchange rate amount per 1 BTC.
-#[derive(Serialize, Deserialize, PartialOrd, Ord, PartialEq, Eq, Clone, Copy)]
+#[derive(Serialize, Deserialize, PartialOrd, Ord, PartialEq, Eq, Clone)]
 pub struct ExchangeRate {
     pub currency: CurrencyCode,
     pub rate: Decimal,
@@ -303,16 +307,16 @@ impl BtcSell {
     }
 }
 
-#[derive(Debug, Default, Serialize, Deserialize, PartialEq, Eq, Ord, PartialOrd, Copy, Clone)]
+#[derive(Debug, Default, Serialize, Deserialize, PartialEq, Eq, Ord, PartialOrd, Clone)]
 pub enum ExchangeRateSource {
     #[default]
     CoindeskDayOpen,
     CoindeskSpot,
-    BtcBuysAverage,
+    Custom(String),
 }
 
 #[cfg(test)]
-pub mod test {
+mod test {
     use super::*;
     use redb::Database;
     use std::collections::VecDeque;

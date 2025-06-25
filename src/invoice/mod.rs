@@ -5,6 +5,7 @@ mod db;
 
 use crate::config::BankConfig;
 use crate::contact::{Contact, ContactService};
+use crate::cost_basis::ExchangeRateSource;
 use crate::invoice::Status::Sent;
 use crate::invoice::db::InvoiceDb;
 use bdk_wallet::bitcoin::address::NetworkUnchecked;
@@ -51,6 +52,10 @@ impl<'db> InvoiceService<'db> {
 
     pub fn get_ap_invoices(&self) -> Vec<Invoice> {
         self.db.get_ap_invoices()
+    }
+
+    pub fn get_ap_invoice<S: Into<String>>(&self, seller: &PublicKey, number: S) -> Option<Invoice> {
+        self.db.get_ap_invoice(seller, number)
     }
 
     pub async fn send_ar_invoices(
@@ -128,7 +133,6 @@ impl<'db> InvoiceService<'db> {
                     //dbg!(&invoices);
                     invoices.iter_mut().for_each(|inv| {
                         assert_eq!(inv.seller(), sender);
-                        inv.add_event(event.id, Sent);
                         //dbg!(&inv);
                         if *&inv.status() == Sent {
                             self.insert_ap_invoice(&inv)
@@ -191,9 +195,10 @@ pub struct Invoice {
     payment_methods: Vec<PaymentMethod>,
     // items
     items: Vec<InvoiceItem>,
-    // nostr event id and the new status it triggered
-    events: Vec<(EventId, Status)>,
 }
+
+// TODO add payment terms for payment day or spot
+// TODO track nostr events that correspond to change in invoice status
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Copy, Clone)]
 pub enum Status {
@@ -235,7 +240,6 @@ impl Invoice {
             due_date,
             payment_methods,
             items,
-            events: Vec::new(),
         }
     }
 
@@ -277,6 +281,10 @@ impl Invoice {
             "payment_methods percents must equal 100%"
         );
         self.payment_methods = payment_methods;
+    }
+
+    pub fn payment_methods(&self) -> Vec<PaymentMethod> {
+        self.payment_methods.clone()
     }
 
     pub fn set_po_number<S: Into<String>>(&mut self, po_number: S) {
@@ -321,14 +329,8 @@ impl Invoice {
         self.items.iter().map(|i| i.unit_price * i.quantity).sum()
     }
 
-    pub fn add_event(&mut self, event_id: EventId, status: Status) {
-        if !self.events.contains(&(event_id, status)) {
-            self.events.push((event_id, status));
-        }
-    }
-
-    pub fn events(&self) -> Vec<(EventId, Status)> {
-        self.events.clone()
+    pub fn payment_method_total(&self) -> Vec<PaymentMethod> {
+        self.payment_methods.clone()
     }
 }
 
@@ -336,11 +338,13 @@ impl Invoice {
 pub enum PaymentMethod {
     // pay with bitcoin denominated in default fiat currency
     Bitcoin {
-        // percent to pay with bitcoin
+        // percent to pay with bitcoin, from 0 to 100
         percent: Decimal,
         // address to send btc percent payment to
         #[serde(deserialize_with = "assume_checked")]
         address: Address,
+        // Source of exchange rate
+        source: ExchangeRateSource,
     },
     // pay with default fiat currency by bank wire
     Wire {

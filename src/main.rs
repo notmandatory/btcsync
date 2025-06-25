@@ -3,11 +3,7 @@
 #![doc = include_str!("../README.md")]
 
 use crate::bitcoin::{TxDetails, TxStatus, TxType};
-use crate::cli::{
-    CliOpts, CliSubCommand, ContactSubCommand, InvoiceSubCommand, WalletSubCommand, bank_input,
-    identity_input, invoice_input, new_contact_input, new_identity_input, password_input,
-    select_ar_invoices_input, wallet_address_input,
-};
+use crate::cli::{CliOpts, CliSubCommand, ContactSubCommand, InvoiceSubCommand, WalletSubCommand, bank_input, identity_input, invoice_input, new_contact_input, new_identity_input, password_input, select_invoices_input, wallet_address_input, BillPaySubCommand, wallet_name_input, decimal_input, u32_input};
 use crate::config::Config;
 use crate::contact::{Contact, ContactService};
 use crate::cost_basis::{
@@ -20,7 +16,7 @@ use crate::invoice::{Invoice, InvoiceService};
 use bdk_bitcoind_rpc::Emitter;
 use bdk_bitcoind_rpc::bitcoincore_rpc::{Auth, Client, RpcApi};
 use bdk_wallet::KeychainKind::{External, Internal};
-use bdk_wallet::bitcoin::Transaction;
+use bdk_wallet::bitcoin::{FeeRate, Transaction};
 use bdk_wallet::chain::CheckPoint;
 use bdk_wallet::rusqlite::Connection;
 use bdk_wallet::{PersistedWallet, Wallet};
@@ -40,6 +36,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::Duration;
+use crate::bill_pay::BtcPaymentService;
 
 mod bill_pay;
 mod bitcoin;
@@ -79,6 +76,7 @@ async fn main() {
     let cost_basis_service = CostBasisService::new(&db);
     let mut contact_service = ContactService::new(&db);
     let invoice_service = InvoiceService::new(&db);
+    let btc_payment_service = BtcPaymentService::new(&db);
 
     // find my identities
     let ids = contact_service.get_identities();
@@ -164,7 +162,7 @@ async fn main() {
                 let password = password_input(&prompt);
 
                 let ar_invoices = invoice_service.get_ar_invoices();
-                let invoices = select_ar_invoices_input(&id, ar_invoices);
+                let invoices = select_invoices_input(&id, ar_invoices);
                 // send AR invoices
                 invoice_service
                     .send_ar_invoices(&id, invoices, password)
@@ -176,6 +174,32 @@ async fn main() {
 
                 // sync invoices with nostr
                 invoice_service.sync_invoices(&id, password).await;
+            }
+        },
+        CliSubCommand::BillPay(command) => match command {
+            BillPaySubCommand::Det => {
+                todo!()
+            }
+            BillPaySubCommand::New => {
+                let ap_invoices = invoice_service.get_ap_invoices();
+                let invoices = select_invoices_input(&id, ap_invoices);
+                let wallet_name = wallet_name_input(&wallets);
+                let wallet = wallets.get_mut(&wallet_name).unwrap();
+                let fee_rate = u32_input("fee rate", 1, 200);
+                let fee_rate = FeeRate::from_sat_per_vb(fee_rate as u64).expect("error converting fee to sat per vb");
+                btc_payment_service.new_batch(&config, wallet, wallet_name, fee_rate, invoices);
+            }
+            BillPaySubCommand::Exp => {
+                todo!()
+            }
+            BillPaySubCommand::Imp => {
+                todo!()
+            }
+            BillPaySubCommand::Snd => {
+                todo!()
+            }
+            BillPaySubCommand::Sum => {
+                todo!()
             }
         },
         CliSubCommand::Wallet(command) => match command {
@@ -238,28 +262,10 @@ async fn main() {
                     });
                 });
             }
-            WalletSubCommand::Sig => {
-
-            }
+            WalletSubCommand::Sig => {}
         },
     }
 }
-
-// async fn nostr_client(
-//     contact_service: &ContactService<'_>,
-//     id: &Contact,
-//     password: String,
-// ) -> nostr_sdk::Client {
-//     let nsec = contact_service
-//         .get_identity_nsec(&id.npub(), &password)
-//         .expect("missing nsec for identity");
-//     let keys = Keys::new(nsec);
-//     let client = nostr_sdk::Client::new(keys);
-//     for relay in id.relays() {
-//         client.add_relay(relay).await.expect("failed to add relay");
-//     }
-//     client
-// }
 
 fn short_txid(tx: &Transaction) -> String {
     let txid = tx.compute_txid().to_string();
@@ -325,7 +331,7 @@ fn sync_wallets(
                             let date_time = tx_details.tx_status.date_time().unwrap();
                             let currency = config.fiat(name).currency;
                             // TODO use exchange rate source
-                            let source = config.fiat(name).exchange_rate_source;
+                            let source = config.fiat(name).exchange_rate_source.clone();
                             let coindesk_apikey = config.coindesk_apikey();
                             // get exchange rate for date_time and rate source
                             let rate = get_day_open(
@@ -355,7 +361,7 @@ fn sync_wallets(
                             let date_time = tx_details.tx_status.date_time().unwrap();
                             let currency = config.fiat(name).currency;
                             // TODO use exchange rate source
-                            let source = config.fiat(name).exchange_rate_source;
+                            let source = config.fiat(name).exchange_rate_source.clone();
                             let coindesk_apikey = config.coindesk_apikey();
                             // get exchange rate for date_time and rate source
                             let rate = get_day_open(

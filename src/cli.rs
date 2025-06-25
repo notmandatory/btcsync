@@ -3,6 +3,7 @@
 
 use crate::config::{BankConfig, Config};
 use crate::contact::{Contact, ContactName};
+use crate::cost_basis::ExchangeRateSource::CoindeskDayOpen;
 use crate::invoice::{DueDate, Invoice, InvoiceItem, PaymentMethod};
 use crate::open_sqlite_connection;
 use bdk_wallet::bitcoin::Address;
@@ -53,6 +54,9 @@ pub enum CliSubCommand {
     /// Invoice sub-commands
     #[command(subcommand)]
     Invoice(InvoiceSubCommand),
+    /// Bill Pay sub-commands
+    #[command(subcommand)]
+    BillPay(BillPaySubCommand),
     /// Wallet sub-commands
     #[command(subcommand)]
     Wallet(WalletSubCommand),
@@ -86,6 +90,24 @@ pub enum InvoiceSubCommand {
     Sum,
     /// Sync invoices with nostr relays
     Syn,
+}
+
+/// Bill Pay sub-commands.
+#[derive(Debug, Subcommand, Clone, PartialEq)]
+#[command(rename_all = "snake")]
+pub enum BillPaySubCommand {
+    /// Get details for a BTC batch payment
+    Det,
+    /// Create new BTC batch payment
+    New,
+    /// Export PSBT for BTC batch payment
+    Exp,
+    /// Import PSBT for BTC batch payment
+    Imp,
+    /// Send BTC batch payment to signer(s)
+    Snd,
+    /// Get summary list of BTC batch payments
+    Sum,
 }
 
 /// Wallet sub-commands.
@@ -251,7 +273,11 @@ where
         let percent = decimal_input("Bitcoin Percent", percent_remaining, Some(percent_max));
         percent_remaining -= percent;
         let address = next_address_fn();
-        methods.push(PaymentMethod::Bitcoin { percent, address });
+        methods.push(PaymentMethod::Bitcoin {
+            percent,
+            address,
+            source: CoindeskDayOpen,
+        });
     }
     if all_selected.contains(&1) {
         let percent = decimal_input("Wire Percent", percent_remaining, Some(percent_max));
@@ -368,10 +394,9 @@ impl Display for InvoiceNumber {
     }
 }
 
-pub fn select_ar_invoices_input(id: &Contact, ar_invoices: Vec<Invoice>) -> Vec<Invoice> {
+pub fn select_invoices_input(id: &Contact, ar_invoices: Vec<Invoice>) -> Vec<Invoice> {
     let invoice_nums = ar_invoices
         .into_iter()
-        .filter(|inv| inv.seller() == id.npub())
         .map(|inv| InvoiceNumber(inv))
         .collect::<Vec<_>>();
     let selections = MultiSelect::with_theme(&ColorfulTheme::default())
@@ -421,4 +446,11 @@ pub fn contact_input(
 
     //println!("Contact selected: {:?}", selections[selection]);
     selections[selection].0.clone()
+}
+
+pub fn wallet_name_input(
+    wallets: &HashMap<String, PersistedWallet<Connection>>,
+) -> String {
+    let wallet_names = wallets.keys().map(|k| k.to_string()).collect();
+    string_select_input("Wallet Name", &wallet_names)
 }
