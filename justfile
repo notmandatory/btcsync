@@ -15,16 +15,16 @@ default:
 fmt:
     cargo +nightly fmt
 
-# build the project
+# build the project (ignoring dead code for now)
 [group('dev')]
 build: fmt
-    cargo build
+    RUSTFLAGS="-A dead_code" cargo build --all-features --all-targets
 
 
 # test the project
 [group('dev')]
 test:
-    cargo test
+    RUSTFLAGS="-A dead_code" cargo test
 
 # start regtest and nostr daemons
 [group('dev')]
@@ -156,10 +156,10 @@ clean-app:
 # run app with test data
 [group('app')]
 run *args:
-    cargo run -- -c ./test_data/app1/btcsync.toml -d ./test_data/app1 {{args}}
+    RUSTFLAGS="-A dead_code" cargo run -- -c ./test_data/app1/btcsync.toml -d ./test_data/app1 {{args}}
 
 # run with test data
 [group('app')]
 run2 *args:
-    cargo run -- -c ./test_data/app2/btcsync.toml -d ./test_data/app2 {{args}}
+    RUSTFLAGS="-A dead_code" cargo run -- -c ./test_data/app2/btcsync.toml -d ./test_data/app2 {{args}}
 

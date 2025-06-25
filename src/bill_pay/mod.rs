@@ -221,7 +221,7 @@ mod test {
             .network(Regtest)
             .create_wallet_no_persist()
             .expect("Failed to create wallet");
-        let invoices = ["INV-001", "INV-002", "INV-003", "INV-004"].map(|num| {
+        let _invoices = ["INV-001", "INV-002", "INV-003", "INV-004"].map(|num| {
             let AddressInfo {
                 index: _,
                 address,
