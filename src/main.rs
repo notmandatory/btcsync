@@ -3,7 +3,7 @@
 #![doc = include_str!("../README.md")]
 
 use crate::bill_pay::BtcPaymentService;
-use crate::bitcoin::{TxDetails, TxStatus, TxType};
+use crate::bitcoin::TxStatus;
 use crate::cli::{
     BillPaySubCommand, CliOpts, CliSubCommand, ContactSubCommand, InvoiceSubCommand,
     WalletSubCommand, bank_input, identity_input, invoice_input, new_contact_input,
@@ -21,7 +21,7 @@ use crate::invoice::InvoiceService;
 use bdk_bitcoind_rpc::Emitter;
 use bdk_bitcoind_rpc::bitcoincore_rpc::{Auth, Client, RpcApi};
 use bdk_wallet::KeychainKind::{External, Internal};
-use bdk_wallet::bitcoin::{FeeRate, Transaction};
+use bdk_wallet::bitcoin::{Amount, FeeRate, Transaction};
 use bdk_wallet::chain::CheckPoint;
 use bdk_wallet::rusqlite::Connection;
 use bdk_wallet::{PersistedWallet, Wallet};
@@ -232,30 +232,36 @@ async fn main() {
             }
             WalletSubCommand::Txs => {
                 wallets.iter().for_each(|(name, wallet)| {
+                    let chain_tip = wallet.latest_checkpoint().height();
                     println!("\n{}: {}", name, wallet.balance().trusted_spendable());
                     let mut wallet_txs = wallet.transactions().collect::<Vec<_>>();
                     wallet_txs.sort_by_key(|wallet_tx| wallet_tx.chain_position);
                     wallet_txs.iter().rev().for_each(|wallet_tx| {
-                        let tx_details = TxDetails::new(wallet, wallet_tx);
-                        match tx_details.tx_type {
-                            TxType::Received(amount) => {
-                                println!(
-                                    "{}: Txid {}: RECV {}",
-                                    tx_details.tx_status,
-                                    short_txid(&tx_details.tx),
-                                    amount.display_dynamic()
-                                );
-                            }
-                            TxType::Sent { amount, fee } => {
-                                println!(
-                                    "{}: Txid {}: SENT {}",
-                                    tx_details.tx_status,
-                                    short_txid(&tx_details.tx),
-                                    amount.display_dynamic()
-                                );
+                        let tx_details = wallet
+                            .tx_details(wallet_tx.tx_node.compute_txid())
+                            .expect("unable to compute tx_details");
+                        if tx_details.balance_delta.is_positive() {
+                            println!(
+                                "{}: Txid {}: RECV {}",
+                                TxStatus::from((chain_tip, &tx_details.chain_position)),
+                                short_txid(&tx_details.tx),
+                                &tx_details.balance_delta.display_dynamic()
+                            );
+                        } else {
+                            println!(
+                                "{}: Txid {}: SENT {}",
+                                TxStatus::from((chain_tip, &tx_details.chain_position)),
+                                short_txid(&tx_details.tx),
+                                &tx_details
+                                    .balance_delta
+                                    .unsigned_abs()
+                                    .unchecked_sub(tx_details.fee.unwrap_or(Amount::ZERO))
+                                    .display_dynamic()
+                            );
+                            if let Some(fee) = &tx_details.fee {
                                 println!(
                                     "{}: Txid {}: FEE  {}",
-                                    tx_details.tx_status,
+                                    TxStatus::from((chain_tip, &tx_details.chain_position)),
                                     short_txid(&tx_details.tx),
                                     fee.display_dynamic()
                                 );
@@ -311,53 +317,60 @@ fn sync_wallets(
         let mut conn = open_sqlite_connection(data_dir, name);
         wallet.persist(&mut conn).unwrap();
         // create missing BtcBuy and BtcSell lots
-
+        let chain_tip = wallet.latest_checkpoint().height();
         let mut wallet_txs = wallet.transactions().collect::<Vec<_>>();
         wallet_txs.sort_by_key(|wallet_tx| wallet_tx.chain_position);
         wallet_txs
             .iter()
-            .map(|wallet_tx| TxDetails::new(wallet, wallet_tx))
-            .filter(|tx_detail| matches!(tx_detail.tx_status, TxStatus::Confirmed { .. }))
+            .map(|wallet_tx| {
+                wallet
+                    .tx_details(wallet_tx.tx_node.compute_txid())
+                    .expect("unable to compute tx_details")
+            })
+            .filter(|tx_detail| {
+                matches!(
+                    TxStatus::from((chain_tip, &tx_detail.chain_position)),
+                    TxStatus::Confirmed { .. }
+                )
+            })
             .for_each(|tx_details| {
-                match tx_details.tx_type {
-                    TxType::Received(amount) => {
-                        // check if buy lot was created
-                        if cost_basis_service
-                            .get_btc_buy_with_ref(tx_details.tx.compute_txid().to_string())
-                            .is_none()
-                        {
-                            // if not create and insert new lot
-                            let date_time = tx_details.tx_status.date_time().unwrap();
-                            let currency = config.fiat(name).currency;
-                            // TODO use exchange rate source
-                            let source = config.fiat(name).exchange_rate_source.clone();
-                            let coindesk_apikey = config.coindesk_apikey();
-                            // get exchange rate for date_time and rate source
-                            let rate = get_day_open(
-                                cost_basis_service,
-                                coindesk_apikey,
-                                currency,
-                                date_time,
-                            );
-                            let exchange_rate = ExchangeRate {
-                                currency,
-                                rate,
-                                source,
-                            };
-                            let txid_ref = tx_details.tx.compute_txid().to_string();
-                            let btc_buy = BtcBuy::new(date_time, amount, exchange_rate, txid_ref);
-                            let (btc_buy_id, btc_buy) = cost_basis_service.new_btc_buy(btc_buy);
-                            println!("added btc_buy: {}, {:?}", btc_buy_id, btc_buy);
-                        }
-                    }
-                    TxType::Sent { amount, fee: _ } => {
+                if tx_details.balance_delta.is_positive() {
+                    // check if buy lot was created
+                    if cost_basis_service
+                        .get_btc_buy_with_ref(tx_details.tx.compute_txid().to_string())
+                        .is_none()
+                    {
+                        // if not create and insert new lot
+                        let date_time = TxStatus::from((chain_tip, &tx_details.chain_position))
+                            .date_time()
+                            .unwrap();
+                        let currency = config.fiat(name).currency;
+                        // TODO use exchange rate source
+                        let source = config.fiat(name).exchange_rate_source.clone();
+                        let coindesk_apikey = config.coindesk_apikey();
+                        // get exchange rate for date_time and rate source
+                        let rate =
+                            get_day_open(cost_basis_service, coindesk_apikey, currency, date_time);
+                        let exchange_rate = ExchangeRate {
+                            currency,
+                            rate,
+                            source,
+                        };
+                        let txid_ref = tx_details.tx.compute_txid().to_string();
+                        let btc_buy =
+                            BtcBuy::new(date_time, tx_details.received, exchange_rate, txid_ref);
+                        let (btc_buy_id, btc_buy) = cost_basis_service.new_btc_buy(btc_buy);
+                        println!("added btc_buy: {}, {:?}", btc_buy_id, btc_buy);
+                    } else {
                         // check if sell lot was created
                         if cost_basis_service
                             .get_btc_sell_with_ref(tx_details.tx.compute_txid().to_string())
                             .is_none()
                         {
                             // if not create and insert new lot
-                            let date_time = tx_details.tx_status.date_time().unwrap();
+                            let date_time = TxStatus::from((chain_tip, &tx_details.chain_position))
+                                .date_time()
+                                .unwrap();
                             let currency = config.fiat(name).currency;
                             // TODO use exchange rate source
                             let source = config.fiat(name).exchange_rate_source.clone();
@@ -378,11 +391,11 @@ fn sync_wallets(
                             match config.fiat(name).cost_basis {
                                 CostBasisMethod::Fifo => {
                                     let fifo_btc_buys = cost_basis_service
-                                        .get_btc_buy_in_order_for_amount(amount, true);
+                                        .get_btc_buy_in_order_for_amount(tx_details.sent, true);
                                     let (updated_btc_buys, btc_sell) =
                                         calc_btc_sell_by_lots_in_order(
                                             date_time,
-                                            amount,
+                                            tx_details.sent,
                                             exchange_rate,
                                             txid_ref,
                                             fifo_btc_buys,
@@ -402,11 +415,11 @@ fn sync_wallets(
                                 }
                                 CostBasisMethod::Lifo => {
                                     let lifo_btc_buys = cost_basis_service
-                                        .get_btc_buy_in_order_for_amount(amount, false);
+                                        .get_btc_buy_in_order_for_amount(tx_details.sent, false);
                                     let (updated_btc_buys, btc_sell) =
                                         calc_btc_sell_by_lots_in_order(
                                             date_time,
-                                            amount,
+                                            tx_details.sent,
                                             exchange_rate,
                                             txid_ref,
                                             lifo_btc_buys,
@@ -428,7 +441,7 @@ fn sync_wallets(
                                     let all_btc_buys = cost_basis_service.get_all_btc_buy();
                                     let btc_sell = calc_btc_sell_by_lots_average(
                                         date_time,
-                                        amount,
+                                        tx_details.sent,
                                         exchange_rate,
                                         txid_ref,
                                         all_btc_buys,
