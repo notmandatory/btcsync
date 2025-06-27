@@ -6,7 +6,7 @@ mod db;
 use crate::bill_pay::db::BtcPaymentDb;
 use crate::config::Config;
 use crate::contact::ContactService;
-use crate::cost_basis::{CostBasisService, ExchangeRateSource, get_day_open};
+use crate::cost_basis::{CostBasisService, ExchangeRateSource};
 use crate::invoice::{Invoice, InvoiceService, PaymentMethod};
 use bdk_wallet::PersistedWallet;
 use bdk_wallet::bitcoin::{Amount, FeeRate, Psbt};
@@ -64,8 +64,7 @@ impl<'db> BtcPaymentService<'db> {
                                     let currency = config.fiat(&wallet_name).currency;
                                     let coindesk_apikey = config.coindesk_apikey();
                                     // get exchange rate for date_time and rate source
-                                    get_day_open(
-                                        &self.cost_basis_service,
+                                    self.cost_basis_service.get_day_open(
                                         coindesk_apikey,
                                         currency,
                                         date_time,
@@ -156,85 +155,4 @@ pub enum Status {
     Confirmed,
     /// buyer voided before broadcast (or double spent input?)
     Void,
-}
-
-#[cfg(test)]
-mod test {
-    use crate::config::BankConfig;
-    use crate::cost_basis::ExchangeRateSource::CoindeskDayOpen;
-    use crate::invoice::{DueDate, Invoice, InvoiceItem, PaymentMethod};
-    use bdk_wallet::bitcoin::Address;
-    use bdk_wallet::bitcoin::Network::Regtest;
-    use bdk_wallet::{AddressInfo, KeychainKind, Wallet};
-    use chrono::Utc;
-    use nostr_sdk::{Keys, PublicKey};
-    use rust_decimal::Decimal;
-
-    const EXT_DESCRIPTOR: &str = "wpkh([ffc692ad/84h/1h/0h]tpubDCF827rP9YhEiyYdkxnCTNZwfVR8zDHP2PKXd3AkSM9hpnab1bHp9eJLniNCnqp754kb9PXrKSqMEQMUnNPkkFb6mstcqJbad12npTUJjMw/0/*)#s8gmlqd6";
-    const INT_DESCRIPTOR: &str = "wpkh([ffc692ad/84h/1h/0h]tpubDCF827rP9YhEiyYdkxnCTNZwfVR8zDHP2PKXd3AkSM9hpnab1bHp9eJLniNCnqp754kb9PXrKSqMEQMUnNPkkFb6mstcqJbad12npTUJjMw/1/*)#pnd6z4az";
-
-    fn ap_invoice(
-        number: String,
-        buyer: PublicKey,
-        seller: PublicKey,
-        amount: Decimal,
-        btc_percent: Decimal,
-        btc_address: Address,
-    ) -> Invoice {
-        let date = Utc::now();
-        let due_date = DueDate::OnReceipt;
-        let payment_methods = vec![
-            PaymentMethod::Bitcoin {
-                percent: btc_percent,
-                address: btc_address,
-                source: CoindeskDayOpen,
-            },
-            PaymentMethod::Wire {
-                percent: Decimal::from(100) - btc_percent,
-                bank_config: BankConfig {
-                    name: "test seller bank".to_string(),
-                    address: "test seller bank address".to_string(),
-                    routing_number: "test routing".to_string(),
-                    swift_bic_code: None,
-                    account_holder_name: "test seller name".to_string(),
-                    account_number: "test seller account".to_string(),
-                },
-            },
-        ];
-        let items = vec![InvoiceItem::new(Decimal::ONE, "ea", amount, "test item")];
-        Invoice::new(
-            number,
-            seller,
-            buyer,
-            date,
-            due_date,
-            payment_methods,
-            items,
-        )
-    }
-
-    #[test]
-    fn create_payment_from_invoices() {
-        let buyer = Keys::generate();
-        let seller = Keys::generate();
-        let mut seller_wallet = Wallet::create(EXT_DESCRIPTOR, INT_DESCRIPTOR)
-            .network(Regtest)
-            .create_wallet_no_persist()
-            .expect("Failed to create wallet");
-        let _invoices = ["INV-001", "INV-002", "INV-003", "INV-004"].map(|num| {
-            let AddressInfo {
-                index: _,
-                address,
-                keychain: _,
-            } = seller_wallet.reveal_next_address(KeychainKind::External);
-            ap_invoice(
-                num.to_string(),
-                buyer.public_key,
-                seller.public_key,
-                Decimal::from(210),
-                Decimal::from(50),
-                address,
-            )
-        });
-    }
 }

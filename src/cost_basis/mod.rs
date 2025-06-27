@@ -4,11 +4,11 @@
 mod coindesk;
 mod db;
 
-use crate::cost_basis::db::CostBasisDb;
+use self::coindesk::get_day_open;
+use self::db::CostBasisDb;
 use CostBasisMethod::{Average, Fifo, Lifo};
 use bdk_wallet::bitcoin::Amount;
 use chrono::{DateTime, Utc};
-pub use coindesk::*;
 use redb::Database;
 use rust_decimal::Decimal;
 use rust_decimal::prelude::FromPrimitive;
@@ -23,8 +23,13 @@ impl<'db> CostBasisService<'db> {
         CostBasisService(CostBasisDb::new(db))
     }
 
-    pub fn get_day_open(&self, date_time: DateTime<Utc>) -> Option<Decimal> {
-        self.0.get_day_open(date_time)
+    pub fn get_day_open(
+        &self,
+        coindesk_apikey: &str,
+        currency_code: CurrencyCode,
+        date_time: DateTime<Utc>,
+    ) -> Decimal {
+        get_day_open(&self.0, coindesk_apikey, currency_code, date_time)
     }
 
     pub fn insert_day_open_prices(&self, prices: Vec<(DateTime<Utc>, Decimal)>) {

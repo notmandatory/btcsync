@@ -12,11 +12,11 @@ use crate::cli::{
 };
 use crate::config::Config;
 use crate::contact::ContactService;
+use crate::cost_basis::CostBasisService;
 use crate::cost_basis::{
     BtcBuy, CostBasisMethod, ExchangeRate, calc_btc_sell_by_lots_average,
     calc_btc_sell_by_lots_in_order,
 };
-use crate::cost_basis::{CostBasisService, get_day_open};
 use crate::invoice::InvoiceService;
 use bdk_bitcoind_rpc::Emitter;
 use bdk_bitcoind_rpc::bitcoincore_rpc::{Auth, Client, RpcApi};
@@ -207,8 +207,7 @@ async fn main() {
         CliSubCommand::Wallet(command) => match command {
             WalletSubCommand::Bal => {
                 wallets.iter().for_each(|(name, wallet)| {
-                    let day_open_price = get_day_open(
-                        &cost_basis_service,
+                    let day_open_price = &cost_basis_service.get_day_open(
                         config.coindesk_apikey(),
                         config.fiat(name).currency,
                         Utc::now(),
@@ -350,7 +349,7 @@ fn sync_wallets(
                         let coindesk_apikey = config.coindesk_apikey();
                         // get exchange rate for date_time and rate source
                         let rate =
-                            get_day_open(cost_basis_service, coindesk_apikey, currency, date_time);
+                            cost_basis_service.get_day_open(coindesk_apikey, currency, date_time);
                         let exchange_rate = ExchangeRate {
                             currency,
                             rate,
@@ -376,8 +375,7 @@ fn sync_wallets(
                             let source = config.fiat(name).exchange_rate_source.clone();
                             let coindesk_apikey = config.coindesk_apikey();
                             // get exchange rate for date_time and rate source
-                            let rate = get_day_open(
-                                cost_basis_service,
+                            let rate = cost_basis_service.get_day_open(
                                 coindesk_apikey,
                                 currency,
                                 date_time,

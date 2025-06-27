@@ -1,7 +1,8 @@
 // Copyright (c) 2025 BTCSync Contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use super::{CostBasisService, CurrencyCode};
+use super::CurrencyCode;
+use crate::cost_basis::db::CostBasisDb;
 use chrono::{DateTime, TimeZone, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Deserializer};
@@ -11,13 +12,13 @@ use std::ops::Sub;
 ///
 /// If the price data is missing, all day price quotes from current day to missing day are
 /// retrieved and stored in the database.
-pub fn get_day_open(
-    cost_basis_service: &CostBasisService,
+pub(super) fn get_day_open(
+    db: &CostBasisDb,
     coindesk_apikey: &str,
     currency: CurrencyCode,
     date_time: DateTime<Utc>,
 ) -> Decimal {
-    let opt_day_open = cost_basis_service.get_day_open(date_time);
+    let opt_day_open = db.get_day_open(date_time);
     if let Some(day_open) = opt_day_open {
         day_open
     } else {
@@ -47,9 +48,8 @@ pub fn get_day_open(
             .map(|ohlc| (ohlc.timestamp, ohlc.open))
             .collect::<Vec<_>>();
 
-        cost_basis_service.insert_day_open_prices(day_open_prices);
-        cost_basis_service
-            .get_day_open(date_time)
+        db.insert_day_open_prices(day_open_prices);
+        db.get_day_open(date_time)
             .expect("Get day open price was unsuccessful")
     }
 }
@@ -59,7 +59,7 @@ pub fn get_day_open(
 // requires api_key header or parameter
 #[derive(Debug, Deserialize, PartialOrd, Ord, PartialEq, Eq, Clone)]
 #[serde(rename_all = "UPPERCASE")]
-pub struct CoindeskHistoricalOhlc {
+struct CoindeskHistoricalOhlc {
     pub unit: String,
     #[serde(deserialize_with = "deserialize_unix_timestamp")]
     pub timestamp: DateTime<Utc>,
@@ -90,21 +90,24 @@ struct CoindeskHistoricalOhlcRequest {
 mod test {
     use super::*;
     use crate::config::Config;
+    use chrono::Months;
     use redb::Database;
     use std::path::Path;
 
     #[test]
     #[ignore] // this should go into an integration test suite
     fn test_get_coindesk_quote() {
-        let config = Config::load("test_data/btcsync.toml");
-        let db_file = Path::new("test_data/btcsync.redb").to_path_buf();
+        let config = Config::load("test_data/app1/btcsync.toml");
+        let db_file = Path::new("test_data/app1/btcsync.redb").to_path_buf();
         let db = Database::open(&db_file).expect("database failed to open");
-        let cost_basis_service = CostBasisService::new(&db);
-        let existing_data = cost_basis_service.get_all_day_open();
+        let cost_basis_db = CostBasisDb::new(&db);
+        let existing_data = cost_basis_db.get_all_day_open();
         dbg!(&existing_data);
-        let date_in_past = Utc.with_ymd_and_hms(2024, 1, 1, 12, 30, 0).unwrap();
+        let date_in_past = Utc::now()
+            .checked_sub_months(Months::new(2))
+            .expect("Date is out of bounds");
         let open_price = get_day_open(
-            &cost_basis_service,
+            &cost_basis_db,
             config.coindesk_apikey(),
             config.fiat("wallet1").currency,
             date_in_past,
