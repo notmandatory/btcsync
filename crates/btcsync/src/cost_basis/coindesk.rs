@@ -27,7 +27,7 @@ pub(super) fn get_day_open(
         assert!(days <= 2000, "days must be less than 2000");
 
         let url = format!(
-            "https://data-api.coindesk.com/index/cc/v1/historical/days?market=cadli&limit={}&response_format=JSON&groups=OHLC&instrument=BTC-{:?}&to_ts={}",
+            "https://data-api.coindesk.com/index/cc/v1/historical/days?market=cadli&limit={}&response_format=JSON&groups=OHLC&instrument=BTC-{}&to_ts={}",
             days,
             currency,
             Utc::now().timestamp()

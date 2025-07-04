@@ -42,7 +42,7 @@ impl<'db> BtcPaymentService<'db> {
         wallet_name: String,
         fee_rate: FeeRate,
         ap_invoices: Vec<Invoice>,
-    ) -> BtcPaymentBatch {
+    ) -> BtcPayment {
         // look up invoice, get payment address, lookup exchange rate, calc btc amount
         let date_time = Utc::now();
         let address_amounts = ap_invoices
@@ -104,16 +104,27 @@ impl<'db> BtcPaymentService<'db> {
         // TODO add btc sell records??
         let ap_invoice_ids = ap_invoices
             .iter()
-            .map(|invoice| (invoice.seller(), invoice.number().to_string()))
+            .map(|invoice| (invoice.seller(), invoice.id().to_string()))
             .collect();
-        BtcPaymentBatch {
-            number: "PAY-???".to_string(),
+        let number = self.db.next_btc_payment_number(date_time);
+        let payment = BtcPayment {
+            number,
             status: Status::New,
             wallet_name,
             date: date_time,
             psbt,
-            ap_invoice_ids,
-        }
+            invoice_ids: ap_invoice_ids,
+        };
+        self.db.insert_btc_payment(&payment);
+        payment
+    }
+
+    pub fn get_payments(&self) -> Vec<BtcPayment> {
+        self.db.get_payments()
+    }
+
+    pub fn get_payment_for_invoice(&self, invoice_id: &(PublicKey, String)) -> Option<BtcPayment> {
+        self.db.get_btc_payment_by_invoice(invoice_id)
     }
 }
 
@@ -121,7 +132,7 @@ impl<'db> BtcPaymentService<'db> {
 /// bitcoin wallet. Each invoice has a bitcoin address to send payment to as specified by its
 /// payment method.
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]
-pub struct BtcPaymentBatch {
+pub struct BtcPayment {
     // batch number
     number: String,
     // status
@@ -133,10 +144,41 @@ pub struct BtcPaymentBatch {
     // partially or fully signed transaction
     psbt: Psbt,
     // invoices paid (seller npub, invoice number)
-    ap_invoice_ids: Vec<(PublicKey, String)>,
+    invoice_ids: Vec<(PublicKey, String)>,
 }
 
-// TODO add function to calc batch tx fee from PSBT
+impl BtcPayment {
+    pub fn number(&self) -> &str {
+        &self.number
+    }
+
+    pub fn status(&self) -> &Status {
+        &self.status
+    }
+
+    pub fn wallet_name(&self) -> &str {
+        &self.wallet_name
+    }
+
+    pub fn date(&self) -> &DateTime<Utc> {
+        &self.date
+    }
+
+    pub fn psbt(&self) -> &Psbt {
+        &self.psbt
+    }
+
+    pub fn invoice_ids(&self) -> &Vec<(PublicKey, String)> {
+        &self.invoice_ids
+    }
+
+    pub fn tx_fee(&self) -> Amount {
+        self.psbt
+            .fee()
+            .expect("could not get fee from psbt")
+            .clone()
+    }
+}
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]
 pub enum Status {

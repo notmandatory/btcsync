@@ -43,6 +43,10 @@ impl From<(u32, &ChainPosition<ConfirmationBlockTime>)> for TxStatus {
 }
 
 impl TxStatus {
+    pub fn is_confirming(&self) -> bool {
+        matches!(self, TxStatus::Confirming { .. })
+    }
+
     pub fn is_confirmed(&self) -> bool {
         matches!(self, TxStatus::Confirmed { .. })
     }

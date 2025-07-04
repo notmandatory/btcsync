@@ -509,6 +509,7 @@ dependencies = [
  "nostr-sdk",
  "pbkdf2",
  "redb",
+ "redb_derive",
  "ring",
  "rust_decimal",
  "serde",
@@ -518,6 +519,7 @@ dependencies = [
  "thiserror 2.0.12",
  "tokio",
  "toml",
+ "ulid",
  "ureq",
 ]
 
@@ -2157,6 +2159,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "redb_derive"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.104",
+]
+
+[[package]]
 name = "regex"
 version = "1.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3023,6 +3034,17 @@ name = "typenum"
 version = "1.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1dccffe3ce07af9386bfd29e80c0ab1a8205a2fc34e4bcd40364df902cfa8f3f"
+
+[[package]]
+name = "ulid"
+version = "1.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "470dbf6591da1b39d43c14523b2b469c86879a53e8b758c8e090a470fe7b1fbe"
+dependencies = [
+ "rand 0.9.1",
+ "serde",
+ "web-time",
+]
 
 [[package]]
 name = "unicode-ident"

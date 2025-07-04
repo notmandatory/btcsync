@@ -20,6 +20,10 @@ use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;
 use std::ops::Add;
 use std::time::Duration;
+use redb_derive::RedbSerdeValue;
+use crate::ulid_id;
+
+const AR_INVOICE_NUM_PREFIX: &str = "INV-";
 
 pub(super) struct InvoiceService<'db> {
     db: InvoiceDb<'db>,
@@ -32,10 +36,6 @@ impl<'db> InvoiceService<'db> {
             db: InvoiceDb::new(db),
             contact_service: ContactService::new(db),
         }
-    }
-
-    pub fn next_ar_invoice_number(&self, date: DateTime<Utc>) -> String {
-        self.db.next_ar_invoice_number(date)
     }
 
     pub fn insert_ar_invoice(&self, invoice: &Invoice) {
@@ -56,10 +56,17 @@ impl<'db> InvoiceService<'db> {
 
     pub fn get_ap_invoice<S: Into<String>>(
         &self,
-        seller: &PublicKey,
-        number: S,
+        invoice_id: InvoiceId,
     ) -> Option<Invoice> {
-        self.db.get_ap_invoice(seller, number)
+        self.db.get_ap_invoice(invoice_id)
+    }
+
+    pub fn get_ap_invoice_by_address(&self, address: &Address) -> Option<Invoice> {
+        self.db.get_ap_invoice_by_address(address)
+    }
+
+    pub fn get_ar_invoice_by_address(&self, address: &Address) -> Option<Invoice> {
+        self.db.get_ar_invoice_by_address(address)
     }
 
     pub async fn send_ar_invoices(&self, id: &Contact, invoices: Vec<Invoice>, password: String) {
@@ -75,15 +82,15 @@ impl<'db> InvoiceService<'db> {
             },
         );
         // send groups of invoices from seller to buyer
-        for (buyer, invoices) in grouped_invoices {
-            let invoice_tags: Vec<String> = invoices
+        for (buyer, ar_invoices) in grouped_invoices {
+            let invoice_tags: Vec<String> = ar_invoices
                 .iter()
                 .map(|invoice| {
                     assert_eq!(invoice.seller(), id.npub());
                     format!(
                         "{}:{}",
                         id.npub().to_bech32().expect("failed to convert to bech32"),
-                        invoice.number()
+                        invoice.id()
                     )
                 })
                 .collect::<Vec<_>>();
@@ -94,12 +101,12 @@ impl<'db> InvoiceService<'db> {
                 ),
                 nostr_sdk::Tag::custom(nostr_sdk::TagKind::Custom("invoices".into()), invoice_tags),
             ];
-            let json_seller_invoices = serde_json::to_string(&(id, &invoices)).unwrap();
+            let json_seller_invoices = serde_json::to_string(&(id, &ar_invoices)).unwrap();
             client
                 .send_private_msg(buyer, json_seller_invoices, rumor_extra_tags)
                 .await
                 .expect("unable to send private msg");
-            invoices
+            ar_invoices
                 .iter()
                 .for_each(|invoice| self.insert_ar_invoice(invoice));
         }
@@ -154,26 +161,28 @@ impl<'db> InvoiceService<'db> {
             .unwrap_or_else(|| "Unknown".to_string());
         println!(
             "{}, Status:{:?}, Seller: {}, Buyer:{}, Date:{}, Due Date:{}, Total: {}",
-            invoice.number,
-            invoice.status,
+            invoice.id(),
+            invoice.status(),
             seller_name,
             buyer_name,
-            invoice.date.date_naive(),
+            invoice.date().date_naive(),
             invoice.due_date().date_naive(),
             invoice.total()
         )
     }
 }
 
+ulid_id!(InvoiceId);
+
 /// An invoice is a formal document issued by a seller to a buyer, detailing the products or
 /// services provided, their quantities, prices, and the total amount due for payment. It
 /// typically includes payment terms, the seller's and buyer's contact information, and an
 /// invoice number for reference.
-#[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone, RedbSerdeValue)]
 #[non_exhaustive] // In the future private fields may be added, so force event construction with `Invoice::new`.
 pub struct Invoice {
-    // seller invoice number
-    number: String,
+    // seller invoice id
+    id: InvoiceId,
     // status
     status: Status,
     // the entity selling goods or services
@@ -204,6 +213,10 @@ pub enum Status {
     Sent,
     // buyer received and send ack to seller
     Received,
+    // btc payment seen with less than 6 confirmations
+    BtcConfirming,
+    // btc payment confirmed with 6 or more confirmations
+    BtcConfirmed,
     // seller voided and re-sent to buyer
     Void,
 }
@@ -217,8 +230,7 @@ pub enum DueDate {
 }
 
 impl Invoice {
-    pub fn new<S: Into<String>>(
-        number: S,
+    pub fn new(
         seller: PublicKey,
         buyer: PublicKey,
         date: DateTime<Utc>,
@@ -227,7 +239,7 @@ impl Invoice {
         items: Vec<InvoiceItem>,
     ) -> Self {
         Invoice {
-            number: number.into(),
+            id: InvoiceId::new(),
             status: Status::New,
             seller,
             buyer,
@@ -240,16 +252,12 @@ impl Invoice {
         }
     }
 
-    pub fn number(&self) -> &str {
-        &self.number
+    pub fn id(&self) -> InvoiceId {
+        self.id
     }
 
     pub fn status(&self) -> Status {
         self.status
-    }
-
-    pub fn set_number(&mut self, number: String) {
-        self.number = number;
     }
 
     pub fn set_status(&mut self, status: Status) {
@@ -308,6 +316,10 @@ impl Invoice {
                 PaymentMethod::Wire { .. } => None,
             })
             .collect()
+    }
+
+    pub fn date(&self) -> DateTime<Utc> {
+        self.date
     }
 
     pub fn due_date(&self) -> DateTime<Utc> {

@@ -13,7 +13,7 @@ use redb::Database;
 use rust_decimal::Decimal;
 use rust_decimal::prelude::FromPrimitive;
 use serde::{Deserialize, Serialize};
-use std::fmt::Debug;
+use std::fmt::{Debug, Display};
 use std::str::FromStr;
 
 pub(super) struct CostBasisService<'db>(CostBasisDb<'db>);
@@ -177,6 +177,12 @@ impl CurrencyCode {
             CurrencyCode::Jpy => 0,
             _ => 2,
         }
+    }
+}
+
+impl Display for CurrencyCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", format!("{:?}", self).to_uppercase())
     }
 }
 

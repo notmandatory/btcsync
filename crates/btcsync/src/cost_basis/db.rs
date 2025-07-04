@@ -351,7 +351,6 @@ impl<'db> CostBasisDb<'db> {
         let mut selected_amount = Amount::ZERO;
         while selected_amount < amount {
             let btc_buy = btc_buy_iter.next().expect("btc buy id not found");
-
             selected_amount += btc_buy.1.remaining_btc;
             selected.push(btc_buy);
         }

@@ -13,6 +13,7 @@ use chrono::{DateTime, Local, Utc};
 use clap::{Parser, Subcommand};
 use dialoguer::theme::ColorfulTheme;
 use dialoguer::{Confirm, FuzzySelect, Input, MultiSelect, Password, Select};
+use nostr_sdk::{PublicKey, ToBech32};
 use rust_decimal::Decimal;
 use rust_decimal::prelude::FromPrimitive;
 use std::collections::HashMap;
@@ -67,13 +68,13 @@ pub enum CliSubCommand {
 #[command(rename_all = "snake")]
 pub enum ContactSubCommand {
     /// Get details for a contact
-    Det,
+    Details,
     /// Add a new contact
-    New,
+    Add,
     /// Get summary list of contacts
-    Sum,
+    List,
     /// Sync contacts with nostr relays
-    Syn,
+    Sync,
 }
 
 /// Invoice sub-commands.
@@ -81,15 +82,16 @@ pub enum ContactSubCommand {
 #[command(rename_all = "snake")]
 pub enum InvoiceSubCommand {
     /// Get details for an invoice
-    Det,
+    #[clap(alias = "d")]
+    Details,
     /// Create new AR invoice(s)
     New,
     /// Send AR invoice(s) to buyer via nostr
-    Snd,
+    Send,
     /// Get summary list of invoices
-    Sum,
+    List,
     /// Sync invoices with nostr relays
-    Syn,
+    Sync,
 }
 
 /// Bill Pay sub-commands.
@@ -97,17 +99,17 @@ pub enum InvoiceSubCommand {
 #[command(rename_all = "snake")]
 pub enum BillPaySubCommand {
     /// Get details for a BTC batch payment
-    Det,
+    Details,
     /// Create new BTC batch payment
     New,
     /// Export PSBT for BTC batch payment
-    Exp,
+    Export,
     /// Import PSBT for BTC batch payment
-    Imp,
+    Import,
     /// Send BTC batch payment to signer(s)
-    Snd,
+    Send,
     /// Get summary list of BTC batch payments
-    Sum,
+    List,
 }
 
 /// Wallet sub-commands.
@@ -115,13 +117,13 @@ pub enum BillPaySubCommand {
 #[command(rename_all = "snake")]
 pub enum WalletSubCommand {
     /// Get wallet balances
-    Bal,
+    Balance,
     /// Sync wallets with blockchain
-    Syn,
-    /// Get wallet transactions
-    Txs,
-    /// Add or remove signers
-    Sig,
+    Sync,
+    /// List wallet transactions
+    List,
+    /// Add or remove signer
+    Signer,
 }
 
 pub fn string_input(prompt: &str) -> String {
@@ -243,7 +245,7 @@ pub fn new_identity_input(config: &Config) -> (nostr_sdk::Keys, String, Contact)
 
 pub fn new_contact_input() -> Contact {
     let npub = string_input("Npub");
-    let npub = nostr_sdk::PublicKey::parse(&npub).expect("invalid npub");
+    let npub = PublicKey::parse(&npub).expect("invalid npub");
     let display_name = string_input("Display Name");
     Contact::new(npub, Some(display_name))
 }
@@ -330,17 +332,15 @@ pub fn wallet_address_input(
     address
 }
 
-pub fn invoice_input<AF, BF, IF>(
+pub fn ap_invoice_input<AF, BF>(
     identities: Vec<Contact>,
     contacts: Vec<Contact>,
     bank_config_fn: BF,
     new_address_fn: AF,
-    invoice_number_fn: IF,
 ) -> Invoice
 where
     BF: Fn() -> BankConfig,
     AF: FnMut() -> Address,
-    IF: Fn(DateTime<Utc>) -> String,
 {
     let seller = identity_input("Seller", identities.clone());
     let buyer = contact_input("Buyer", identities, contacts);
@@ -357,9 +357,7 @@ where
     }
 
     let payment_methods = payment_methods_input("Payment Methods", new_address_fn, bank_config_fn);
-    let number = invoice_number_fn(date);
     let mut invoice = Invoice::new(
-        number,
         seller.npub(),
         buyer.npub(),
         date,
@@ -367,12 +365,12 @@ where
         payment_methods,
         items,
     );
-    invoice_po_input(&mut invoice);
-    invoice_memo_input(&mut invoice);
+    ap_invoice_po_input(&mut invoice);
+    ap_invoice_memo_input(&mut invoice);
     invoice
 }
 
-pub fn invoice_po_input(invoice: &mut Invoice) {
+pub fn ap_invoice_po_input(invoice: &mut Invoice) {
     if Confirm::with_theme(&ColorfulTheme::default())
         .with_prompt("Add PO Number?")
         .interact()
@@ -383,7 +381,7 @@ pub fn invoice_po_input(invoice: &mut Invoice) {
     }
 }
 
-pub fn invoice_memo_input(invoice: &mut Invoice) {
+pub fn ap_invoice_memo_input(invoice: &mut Invoice) {
     if Confirm::with_theme(&ColorfulTheme::default())
         .with_prompt("Add Memo?")
         .interact()
@@ -394,17 +392,17 @@ pub fn invoice_memo_input(invoice: &mut Invoice) {
     }
 }
 
-struct InvoiceNumber(Invoice);
-impl Display for InvoiceNumber {
+struct InvoiceSummary(Invoice);
+impl Display for InvoiceSummary {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.0.number())
+        write!(f, "{} to buyer: {} total: {}", self.0.id(), self.0.buyer().to_bech32().unwrap(), self.0.total())
     }
 }
 
-pub fn select_invoices_input(ar_invoices: Vec<Invoice>) -> Vec<Invoice> {
-    let invoice_nums = ar_invoices
+pub fn select_invoices_input(invoices: Vec<Invoice>) -> Vec<Invoice> {
+    let invoice_nums = invoices
         .into_iter()
-        .map(InvoiceNumber)
+        .map(InvoiceSummary)
         .collect::<Vec<_>>();
     let selections = MultiSelect::with_theme(&ColorfulTheme::default())
         .with_prompt("invoices")

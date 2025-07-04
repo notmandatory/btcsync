@@ -1,12 +1,13 @@
 // Copyright (c) 2025 BTCSync Contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
-#![doc = include_str!("../README.md")]
+#![doc = include_str!("../../../README.md")]
 
 use crate::bill_pay::BtcPaymentService;
 use crate::bitcoin::TxStatus;
+
 use crate::cli::{
     BillPaySubCommand, CliOpts, CliSubCommand, ContactSubCommand, InvoiceSubCommand,
-    WalletSubCommand, bank_input, identity_input, invoice_input, new_contact_input,
+    WalletSubCommand, ap_invoice_input, bank_input, identity_input, new_contact_input,
     new_identity_input, password_input, select_invoices_input, u32_input, wallet_address_input,
     wallet_name_input,
 };
@@ -18,14 +19,15 @@ use crate::cost_basis::{
     calc_btc_sell_by_lots_in_order,
 };
 use crate::invoice::InvoiceService;
+use crate::invoice::Status::{BtcConfirmed, BtcConfirming};
 use bdk_bitcoind_rpc::Emitter;
 use bdk_bitcoind_rpc::bitcoincore_rpc::{Auth, Client, RpcApi};
 use bdk_wallet::KeychainKind::{External, Internal};
-use bdk_wallet::bitcoin::{Amount, FeeRate, Transaction};
+use bdk_wallet::bitcoin::{Address, Amount, FeeRate, Transaction};
 use bdk_wallet::chain::CheckPoint;
 use bdk_wallet::rusqlite::Connection;
 use bdk_wallet::{PersistedWallet, Wallet};
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use clap::Parser;
 use dialoguer::Confirm;
 use dialoguer::theme::ColorfulTheme;
@@ -46,6 +48,7 @@ mod config;
 mod contact;
 mod cost_basis;
 mod invoice;
+mod macros;
 
 #[tokio::main]
 async fn main() {
@@ -110,20 +113,20 @@ async fn main() {
 
     match cli_opts.subcommand {
         CliSubCommand::Contact(command) => match command {
-            ContactSubCommand::Det => {
+            ContactSubCommand::Details => {
                 todo!()
             }
-            ContactSubCommand::New => {
+            ContactSubCommand::Add => {
                 let contact = new_contact_input();
                 contact_service.insert_contact(&contact);
             }
-            ContactSubCommand::Sum => {
+            ContactSubCommand::List => {
                 println!("Contact Summary");
                 for contact in contact_service.get_contacts() {
                     contact.summary()
                 }
             }
-            ContactSubCommand::Syn => {
+            ContactSubCommand::Sync => {
                 todo!()
             }
         },
@@ -133,18 +136,15 @@ async fn main() {
                 let contacts = contact_service.get_contacts();
                 let bank_config_fn = || bank_input(&config);
                 let new_address_fn = || wallet_address_input(&mut wallets, data_dir);
-                let invoice_number_fn =
-                    |date: DateTime<Utc>| invoice_service.next_ar_invoice_number(date);
-                let invoice = invoice_input(
+                let invoice = ap_invoice_input(
                     identities,
                     contacts,
                     bank_config_fn,
                     new_address_fn,
-                    invoice_number_fn,
                 );
                 invoice_service.insert_ar_invoice(&invoice)
             }
-            InvoiceSubCommand::Sum => {
+            InvoiceSubCommand::List => {
                 println!("Invoice Summary");
                 println!("== AP invoices ==");
                 for invoice in invoice_service.get_ap_invoices() {
@@ -155,21 +155,24 @@ async fn main() {
                     invoice_service.summary(&contact_service, &invoice)
                 }
             }
-            InvoiceSubCommand::Det => {
+            InvoiceSubCommand::Details => {
                 todo!()
             }
-            InvoiceSubCommand::Snd => {
-                let prompt = format!("password for: {}", id.name());
-                let password = password_input(&prompt);
-
+            InvoiceSubCommand::Send => {
                 let ar_invoices = invoice_service.get_ar_invoices();
-                let invoices = select_invoices_input(ar_invoices);
-                // send AR invoices
-                invoice_service
-                    .send_ar_invoices(&id, invoices, password)
-                    .await;
+                if !ar_invoices.is_empty() {
+                    let invoices = select_invoices_input(ar_invoices);
+                    // send AR invoices
+                    let prompt = format!("password for: {}", id.name());
+                    let password = password_input(&prompt);
+                    invoice_service
+                        .send_ar_invoices(&id, invoices, password)
+                        .await;
+                } else {
+                    println!("No ar invoices found");
+                }
             }
-            InvoiceSubCommand::Syn => {
+            InvoiceSubCommand::Sync => {
                 let prompt = format!("password for: {}", id.name());
                 let password = password_input(&prompt);
 
@@ -178,34 +181,52 @@ async fn main() {
             }
         },
         CliSubCommand::BillPay(command) => match command {
-            BillPaySubCommand::Det => {
+            BillPaySubCommand::Details => {
                 todo!()
             }
             BillPaySubCommand::New => {
                 let ap_invoices = invoice_service.get_ap_invoices();
-                let invoices = select_invoices_input(ap_invoices);
-                let wallet_name = wallet_name_input(&wallets);
-                let wallet = wallets.get_mut(&wallet_name).unwrap();
-                let fee_rate = u32_input("fee rate", 1, 200);
-                let fee_rate = FeeRate::from_sat_per_vb(fee_rate as u64)
-                    .expect("error converting fee to sat per vb");
-                btc_payment_service.new_batch(&config, wallet, wallet_name, fee_rate, invoices);
+                let filtered_ap_invoices = ap_invoices
+                    .into_iter()
+                    .filter(|inv| {
+                        btc_payment_service
+                            .get_payment_for_invoice(&(inv.seller(), inv.id().to_string()))
+                            .is_none()
+                    })
+                    .collect::<Vec<_>>();
+                if !filtered_ap_invoices.is_empty() {
+                    let invoices = select_invoices_input(filtered_ap_invoices);
+                    let wallet_name = wallet_name_input(&wallets);
+                    let wallet = wallets.get_mut(&wallet_name).unwrap();
+                    let fee_rate = u32_input("fee rate", 1, 200);
+                    let fee_rate = FeeRate::from_sat_per_vb(fee_rate as u64)
+                        .expect("error converting fee to sat per vb");
+                    btc_payment_service.new_batch(&config, wallet, wallet_name, fee_rate, invoices);
+                } else {
+                    println!("No unpaid ap invoices found");
+                }
             }
-            BillPaySubCommand::Exp => {
+            BillPaySubCommand::Export => {
                 todo!()
             }
-            BillPaySubCommand::Imp => {
+            BillPaySubCommand::Import => {
                 todo!()
             }
-            BillPaySubCommand::Snd => {
+            BillPaySubCommand::Send => {
                 todo!()
             }
-            BillPaySubCommand::Sum => {
-                todo!()
-            }
+            BillPaySubCommand::List => btc_payment_service.get_payments().iter().for_each(|pay| {
+                println!(
+                    "{} status:{:?}, date: {}, fee: {}",
+                    pay.number(),
+                    pay.status(),
+                    pay.date(),
+                    pay.tx_fee()
+                );
+            }),
         },
         CliSubCommand::Wallet(command) => match command {
-            WalletSubCommand::Bal => {
+            WalletSubCommand::Balance => {
                 wallets.iter().for_each(|(name, wallet)| {
                     let day_open_price = &cost_basis_service.get_day_open(
                         config.coindesk_apikey(),
@@ -225,11 +246,17 @@ async fn main() {
                     );
                 });
             }
-            WalletSubCommand::Syn => {
+            WalletSubCommand::Sync => {
                 // sync all wallets with the blockchain
-                sync_wallets(&config, data_dir, &mut wallets, &cost_basis_service);
+                sync_wallets(
+                    &config,
+                    data_dir,
+                    &mut wallets,
+                    &cost_basis_service,
+                    &invoice_service,
+                );
             }
-            WalletSubCommand::Txs => {
+            WalletSubCommand::List => {
                 wallets.iter().for_each(|(name, wallet)| {
                     let chain_tip = wallet.latest_checkpoint().height();
                     println!("\n{}: {}", name, wallet.balance().trusted_spendable());
@@ -269,7 +296,7 @@ async fn main() {
                     });
                 });
             }
-            WalletSubCommand::Sig => {}
+            WalletSubCommand::Signer => {}
         },
     }
 }
@@ -284,6 +311,7 @@ fn sync_wallets(
     data_dir: &Path,
     wallets: &mut HashMap<String, PersistedWallet<Connection>>,
     cost_basis_service: &CostBasisService,
+    invoice_service: &InvoiceService,
 ) {
     // create RPC client
     let rpc_client: Client = if let Some(cookie_auth) = config.bitcoind_rpc().cookie_auth.clone() {
@@ -360,100 +388,105 @@ fn sync_wallets(
                             BtcBuy::new(date_time, tx_details.received, exchange_rate, txid_ref);
                         let (btc_buy_id, btc_buy) = cost_basis_service.new_btc_buy(btc_buy);
                         println!("added btc_buy: {}, {:?}", btc_buy_id, btc_buy);
-                    } else {
-                        // check if sell lot was created
-                        if cost_basis_service
-                            .get_btc_sell_with_ref(tx_details.tx.compute_txid().to_string())
-                            .is_none()
-                        {
-                            // if not create and insert new lot
-                            let date_time = TxStatus::from((chain_tip, &tx_details.chain_position))
-                                .date_time()
-                                .unwrap();
-                            let currency = config.fiat(name).currency;
-                            // TODO use exchange rate source
-                            let source = config.fiat(name).exchange_rate_source.clone();
-                            let coindesk_apikey = config.coindesk_apikey();
-                            // get exchange rate for date_time and rate source
-                            let rate = cost_basis_service.get_day_open(
-                                coindesk_apikey,
-                                currency,
-                                date_time,
-                            );
-                            let exchange_rate = ExchangeRate {
-                                currency,
-                                rate,
-                                source,
-                            };
-                            let txid_ref = tx_details.tx.compute_txid().to_string();
-                            match config.fiat(name).cost_basis {
-                                CostBasisMethod::Fifo => {
-                                    let fifo_btc_buys = cost_basis_service
-                                        .get_btc_buy_in_order_for_amount(tx_details.sent, true);
-                                    let (updated_btc_buys, btc_sell) =
-                                        calc_btc_sell_by_lots_in_order(
-                                            date_time,
-                                            tx_details.sent,
-                                            exchange_rate,
-                                            txid_ref,
-                                            fifo_btc_buys,
-                                        );
-                                    let new_btc_sell = cost_basis_service.new_btc_sell(btc_sell);
-                                    println!("added fifo btc_sell: {:?}", new_btc_sell);
-                                    updated_btc_buys.into_iter().for_each(
-                                        |(btc_buy_id, btc_buy)| {
-                                            let _updated_btc_buy = cost_basis_service
-                                                .update_btc_buy(btc_buy_id, btc_buy.clone());
-                                            println!(
-                                                "updated btc_buy: {}, {:?}",
-                                                btc_buy_id, btc_buy
-                                            );
-                                        },
-                                    );
-                                }
-                                CostBasisMethod::Lifo => {
-                                    let lifo_btc_buys = cost_basis_service
-                                        .get_btc_buy_in_order_for_amount(tx_details.sent, false);
-                                    let (updated_btc_buys, btc_sell) =
-                                        calc_btc_sell_by_lots_in_order(
-                                            date_time,
-                                            tx_details.sent,
-                                            exchange_rate,
-                                            txid_ref,
-                                            lifo_btc_buys,
-                                        );
-                                    let new_btc_sell = cost_basis_service.new_btc_sell(btc_sell);
-                                    println!("added lifo btc_sell: {:?}", new_btc_sell);
-                                    updated_btc_buys.into_iter().for_each(
-                                        |(btc_buy_id, btc_buy)| {
-                                            let _updated_btc_buy = cost_basis_service
-                                                .update_btc_buy(btc_buy_id, btc_buy.clone());
-                                            println!(
-                                                "updated btc_buy: {}, {:?}",
-                                                btc_buy_id, btc_buy
-                                            );
-                                        },
-                                    );
-                                }
-                                CostBasisMethod::Average => {
-                                    let all_btc_buys = cost_basis_service.get_all_btc_buy();
-                                    let btc_sell = calc_btc_sell_by_lots_average(
-                                        date_time,
-                                        tx_details.sent,
-                                        exchange_rate,
-                                        txid_ref,
-                                        all_btc_buys,
-                                    );
-                                    let (btc_sell_id, btc_sell) =
-                                        cost_basis_service.new_btc_sell(btc_sell);
-                                    println!(
-                                        "added average btc_sell: {}, {:?}",
-                                        btc_sell_id, btc_sell
-                                    );
-                                }
-                            };
-                        }
                     }
+                    // update corresponding ar invoice payments
+                    tx_details.tx.output.iter().for_each(|output| {
+                        let address = Address::from_script(&output.script_pubkey, config.network())
+                            .expect("failed to get script address");
+                        let tx_status = TxStatus::from((chain_tip, &tx_details.chain_position));
+                        if let Some(mut invoice) =
+                            invoice_service.get_ar_invoice_by_address(&address)
+                        {
+                            if tx_status.is_confirming() && invoice.status() != BtcConfirming {
+                                invoice.set_status(BtcConfirming);
+                                invoice_service.insert_ar_invoice(&invoice);
+                            } else if tx_status.is_confirmed() && invoice.status() != BtcConfirmed {
+                                invoice.set_status(BtcConfirmed);
+                                invoice_service.insert_ar_invoice(&invoice);
+                            }
+                        }
+                    })
+                } else {
+                    // check if sell lot was created
+                    if cost_basis_service
+                        .get_btc_sell_with_ref(tx_details.tx.compute_txid().to_string())
+                        .is_none()
+                    {
+                        // if not create and insert new lot
+                        let date_time = TxStatus::from((chain_tip, &tx_details.chain_position))
+                            .date_time()
+                            .unwrap();
+                        let currency = config.fiat(name).currency;
+                        // TODO use exchange rate source
+                        let source = config.fiat(name).exchange_rate_source.clone();
+                        let coindesk_apikey = config.coindesk_apikey();
+                        // get exchange rate for date_time and rate source
+                        let rate =
+                            cost_basis_service.get_day_open(coindesk_apikey, currency, date_time);
+                        let exchange_rate = ExchangeRate {
+                            currency,
+                            rate,
+                            source,
+                        };
+                        let txid_ref = tx_details.tx.compute_txid().to_string();
+                        match config.fiat(name).cost_basis {
+                            CostBasisMethod::Fifo => {
+                                let fifo_btc_buys = cost_basis_service
+                                    .get_btc_buy_in_order_for_amount(tx_details.sent, true);
+                                let (updated_btc_buys, btc_sell) = calc_btc_sell_by_lots_in_order(
+                                    date_time,
+                                    tx_details.sent,
+                                    exchange_rate,
+                                    txid_ref,
+                                    fifo_btc_buys,
+                                );
+                                let new_btc_sell = cost_basis_service.new_btc_sell(btc_sell);
+                                println!("added fifo btc_sell: {:?}", new_btc_sell);
+                                updated_btc_buys
+                                    .into_iter()
+                                    .for_each(|(btc_buy_id, btc_buy)| {
+                                        let _updated_btc_buy = cost_basis_service
+                                            .update_btc_buy(btc_buy_id, btc_buy.clone());
+                                        println!("updated btc_buy: {}, {:?}", btc_buy_id, btc_buy);
+                                    });
+                            }
+                            CostBasisMethod::Lifo => {
+                                let lifo_btc_buys = cost_basis_service
+                                    .get_btc_buy_in_order_for_amount(tx_details.sent, false);
+                                let (updated_btc_buys, btc_sell) = calc_btc_sell_by_lots_in_order(
+                                    date_time,
+                                    tx_details.sent,
+                                    exchange_rate,
+                                    txid_ref,
+                                    lifo_btc_buys,
+                                );
+                                let new_btc_sell = cost_basis_service.new_btc_sell(btc_sell);
+                                println!("added lifo btc_sell: {:?}", new_btc_sell);
+                                updated_btc_buys
+                                    .into_iter()
+                                    .for_each(|(btc_buy_id, btc_buy)| {
+                                        let _updated_btc_buy = cost_basis_service
+                                            .update_btc_buy(btc_buy_id, btc_buy.clone());
+                                        println!("updated btc_buy: {}, {:?}", btc_buy_id, btc_buy);
+                                    });
+                            }
+                            CostBasisMethod::Average => {
+                                let all_btc_buys = cost_basis_service.get_all_btc_buy();
+                                let btc_sell = calc_btc_sell_by_lots_average(
+                                    date_time,
+                                    tx_details.sent,
+                                    exchange_rate,
+                                    txid_ref,
+                                    all_btc_buys,
+                                );
+                                let (btc_sell_id, btc_sell) =
+                                    cost_basis_service.new_btc_sell(btc_sell);
+                                println!("added average btc_sell: {}, {:?}", btc_sell_id, btc_sell);
+                            }
+                        };
+                    }
+                    // check if there's a corresponding btc payment batch
+                    // update corresponding ap invoice payments
                 }
             });
         println!("done");

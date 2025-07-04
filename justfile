@@ -115,12 +115,15 @@ send n address wallet=default_wallet:
 rpc command wallet=default_wallet:
     bitcoin-cli -named -datadir={{default_testdata}}/bitcoind -regtest -rpcwallet={{wallet}} {{command}}
 
+[group('regtest')]
 sign psbt wallet=default_wallet:
     bitcoin-cli -named -datadir={{default_testdata}}/bitcoind -regtest -rpcwallet={{wallet}} walletprocesspsbt psbt={{psbt}}
 
+[group('regtest')]
 finalize psbt wallet=default_wallet:
     bitcoin-cli -named -datadir={{default_testdata}}/bitcoind -regtest -rpcwallet={{wallet}} finalizepsbt psbt={{psbt}} extract=true
 
+[group('regtest')]
 broadcast tx wallet=default_wallet:
     bitcoin-cli -named -datadir={{default_testdata}}/bitcoind -regtest -rpcwallet={{wallet}} sendrawtransaction {{tx}}
 
@@ -146,7 +149,7 @@ stop-nostr:
 # delete nostr data
 [group('nostr')]
 clean-nostr:
-    rm -f {{default_testdata}}/nostr/nostr.db
+    rm -f {{default_testdata}}/nostr/nostr.db*
 
 # remove app sqlite and redb data files
 [group('app')]
@@ -156,10 +159,10 @@ clean-app:
 # run app with test data
 [group('app')]
 run *args:
-    RUSTFLAGS="-A dead_code" cargo run -- -c ./test_data/app1/btcsync.toml -d ./test_data/app1 {{args}}
+    RUSTFLAGS="-A dead_code" cargo run -p btcsync -- -c ./test_data/app1/btcsync.toml -d ./test_data/app1 {{args}}
 
 # run with test data
 [group('app')]
 run2 *args:
-    RUSTFLAGS="-A dead_code" cargo run -- -c ./test_data/app2/btcsync.toml -d ./test_data/app2 {{args}}
+    RUSTFLAGS="-A dead_code" cargo run -p btcsync -- -c ./test_data/app2/btcsync.toml -d ./test_data/app2 {{args}}
 
