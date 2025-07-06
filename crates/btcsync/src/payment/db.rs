@@ -1,8 +1,8 @@
 // Copyright (c) 2025 BTCSync Contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use crate::bill_pay::BtcPayment;
 use crate::contact::db::NPubBytes;
+use crate::payment::BtcPayment;
 use bdk_wallet::bitcoin::Txid;
 use chrono::{DateTime, Datelike, Utc};
 use nostr_sdk::PublicKey;

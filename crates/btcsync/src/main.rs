@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 #![doc = include_str!("../../../README.md")]
 
-use crate::bill_pay::BtcPaymentService;
 use crate::bitcoin::TxStatus;
+use crate::payment::BtcPaymentService;
 
 use crate::cli::{
-    BillPaySubCommand, CliOpts, CliSubCommand, ContactSubCommand, InvoiceSubCommand,
+    CliOpts, CliSubCommand, ContactSubCommand, InvoiceSubCommand, PaymentSubCommand,
     WalletSubCommand, ap_invoice_input, bank_input, identity_input, new_contact_input,
     new_identity_input, password_input, select_invoices_input, u32_input, wallet_address_input,
     wallet_name_input,
@@ -41,7 +41,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
-mod bill_pay;
 mod bitcoin;
 mod cli;
 mod config;
@@ -49,6 +48,7 @@ mod contact;
 mod cost_basis;
 mod invoice;
 mod macros;
+mod payment;
 
 #[tokio::main]
 async fn main() {
@@ -58,6 +58,7 @@ async fn main() {
     // specify the path to your TOML file
     let config_file = cli_opts.config_file;
 
+    // TODO pre-validate only pubkeys are used in wallet and nostr configs?
     // load the config struct from the config file
     let config = Config::load(&config_file);
     let data_dir = &cli_opts.data_dir;
@@ -136,12 +137,8 @@ async fn main() {
                 let contacts = contact_service.get_contacts();
                 let bank_config_fn = || bank_input(&config);
                 let new_address_fn = || wallet_address_input(&mut wallets, data_dir);
-                let invoice = ap_invoice_input(
-                    identities,
-                    contacts,
-                    bank_config_fn,
-                    new_address_fn,
-                );
+                let invoice =
+                    ap_invoice_input(identities, contacts, bank_config_fn, new_address_fn);
                 invoice_service.insert_ar_invoice(&invoice)
             }
             InvoiceSubCommand::List => {
@@ -161,7 +158,7 @@ async fn main() {
             InvoiceSubCommand::Send => {
                 let ar_invoices = invoice_service.get_ar_invoices();
                 if !ar_invoices.is_empty() {
-                    let invoices = select_invoices_input(ar_invoices);
+                    let invoices = select_invoices_input(ar_invoices, &contact_service);
                     // send AR invoices
                     let prompt = format!("password for: {}", id.name());
                     let password = password_input(&prompt);
@@ -180,11 +177,11 @@ async fn main() {
                 invoice_service.sync_invoices(&id, password).await;
             }
         },
-        CliSubCommand::BillPay(command) => match command {
-            BillPaySubCommand::Details => {
+        CliSubCommand::Payment(command) => match command {
+            PaymentSubCommand::Details => {
                 todo!()
             }
-            BillPaySubCommand::New => {
+            PaymentSubCommand::New => {
                 let ap_invoices = invoice_service.get_ap_invoices();
                 let filtered_ap_invoices = ap_invoices
                     .into_iter()
@@ -195,7 +192,7 @@ async fn main() {
                     })
                     .collect::<Vec<_>>();
                 if !filtered_ap_invoices.is_empty() {
-                    let invoices = select_invoices_input(filtered_ap_invoices);
+                    let invoices = select_invoices_input(filtered_ap_invoices, &contact_service);
                     let wallet_name = wallet_name_input(&wallets);
                     let wallet = wallets.get_mut(&wallet_name).unwrap();
                     let fee_rate = u32_input("fee rate", 1, 200);
@@ -206,16 +203,16 @@ async fn main() {
                     println!("No unpaid ap invoices found");
                 }
             }
-            BillPaySubCommand::Export => {
+            PaymentSubCommand::Export => {
                 todo!()
             }
-            BillPaySubCommand::Import => {
+            PaymentSubCommand::Import => {
                 todo!()
             }
-            BillPaySubCommand::Send => {
+            PaymentSubCommand::Send => {
                 todo!()
             }
-            BillPaySubCommand::List => btc_payment_service.get_payments().iter().for_each(|pay| {
+            PaymentSubCommand::List => btc_payment_service.get_payments().iter().for_each(|pay| {
                 println!(
                     "{} status:{:?}, date: {}, fee: {}",
                     pay.number(),
@@ -345,7 +342,10 @@ fn sync_wallets(
         wallet.persist(&mut conn).unwrap();
         // create missing BtcBuy and BtcSell lots
         let chain_tip = wallet.latest_checkpoint().height();
-        let mut wallet_txs = wallet.transactions().collect::<Vec<_>>();
+        let mut wallet_txs = wallet
+            .transactions()
+            .filter(|tx_detail| tx_detail.chain_position.is_confirmed())
+            .collect::<Vec<_>>();
         wallet_txs.sort_by_key(|wallet_tx| wallet_tx.chain_position);
         wallet_txs
             .iter()
@@ -353,12 +353,6 @@ fn sync_wallets(
                 wallet
                     .tx_details(wallet_tx.tx_node.compute_txid())
                     .expect("unable to compute tx_details")
-            })
-            .filter(|tx_detail| {
-                matches!(
-                    TxStatus::from((chain_tip, &tx_detail.chain_position)),
-                    TxStatus::Confirmed { .. }
-                )
             })
             .for_each(|tx_details| {
                 if tx_details.balance_delta.is_positive() {
@@ -492,90 +486,6 @@ fn sync_wallets(
         println!("done");
     })
 }
-
-// async fn send_ar_invoices(invoice_service: &InvoiceService<'_>, client: &nostr_sdk::Client, id:
-// &Contact, mut invoices: Vec<Invoice>) {     // group invoices by buyer npubs and send in single
-// event per buyer     // also set status to sent, but don't persist until after sending
-//     let mut grouped_invoices = invoices
-//         .into_iter()
-//         .fold(HashMap::new(), |mut acc, mut invoice| {
-//             invoice.set_status(Sent);
-//             acc.entry(invoice.buyer().clone())
-//                 .or_insert_with(Vec::new)
-//                 .push(invoice);
-//             acc
-//         });
-//     // send groups of invoices from seller to buyer
-//     for (buyer, mut invoices) in grouped_invoices {
-//         let invoice_tags: Vec<String> = invoices
-//             .iter()
-//             .map(|invoice| {
-//                 assert_eq!(invoice.seller(), id.npub());
-//                 format!(
-//                     "{}:{}",
-//                     id.npub().to_bech32().expect("failed to convert to bech32"),
-//                     invoice.number()
-//                 )
-//             })
-//             .collect::<Vec<_>>();
-//         let rumor_extra_tags = [
-//             nostr_sdk::Tag::custom(
-//                 nostr_sdk::TagKind::Custom("seller".into()),
-//                 [id.npub().to_bech32().expect("failed to convert to bech32")],
-//             ),
-//             nostr_sdk::Tag::custom(nostr_sdk::TagKind::Custom("invoices".into()), invoice_tags),
-//         ];
-//         let json_seller_invoices = serde_json::to_string(&(id, &invoices)).unwrap();
-//         client
-//             .send_private_msg(buyer, json_seller_invoices, rumor_extra_tags)
-//             .await
-//             .expect("unable to send private msg");
-//         invoices.iter().for_each(|invoice| invoice_service.insert_ar_invoice(invoice));
-//     }
-// }
-
-// async fn sync_invoices(
-//     client: &nostr_sdk::Client,
-//     id: &Contact,
-//     contact_service: &ContactService<'_>,
-//     invoice_service: &InvoiceService<'_>,
-// ) {
-//     let gift_wrap_filter = nostr_sdk::Filter::new()
-//         .pubkey(id.npub())
-//         .kind(nostr_sdk::Kind::GiftWrap);
-//     let events: Events = client
-//         .fetch_events(gift_wrap_filter, Duration::from_secs(60))
-//         .await
-//         .expect("unable to fetch events");
-//
-//     for event in events {
-//         event.verify().expect("unable to verify event");
-//         match client.unwrap_gift_wrap(&event).await {
-//             Ok(nostr_sdk::prelude::UnwrappedGift { rumor, sender }) => {
-//                 //dbg!(&rumor.content);
-//                 let (seller, mut invoices): (Contact, Vec<Invoice>) =
-//                     serde_json::from_str(&rumor.content)
-//                         .expect("rumor can't be deserialized to invoices");
-//                 //dbg!(&seller);
-//                 assert_eq!(&seller.npub(), &sender);
-//                 contact_service.insert_event(&event);
-//                 contact_service.insert_contact(&seller);
-//                 //dbg!(&invoices);
-//                 invoices.iter_mut().for_each(|inv| {
-//                     assert_eq!(inv.seller(), sender);
-//                     inv.add_event(event.id, Sent);
-//                     //dbg!(&inv);
-//                     if *&inv.status() == Sent {
-//                         invoice_service.insert_ap_invoice(&inv)
-//                     }
-//                 })
-//             }
-//             Err(e) => {
-//                 dbg!(e);
-//             }
-//         }
-//     }
-// }
 
 fn open_sqlite_connection(data_dir: &Path, name: &str) -> Connection {
     let wallet_file = PathBuf::from_str(&[name, ".sqlite"].concat()).unwrap();

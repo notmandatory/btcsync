@@ -3,11 +3,11 @@
 
 mod db;
 
-use crate::bill_pay::db::BtcPaymentDb;
 use crate::config::Config;
 use crate::contact::ContactService;
 use crate::cost_basis::{CostBasisService, ExchangeRateSource};
 use crate::invoice::{Invoice, InvoiceService, PaymentMethod};
+use crate::payment::db::BtcPaymentDb;
 use bdk_wallet::PersistedWallet;
 use bdk_wallet::bitcoin::{Amount, FeeRate, Psbt};
 use bdk_wallet::rusqlite::Connection;

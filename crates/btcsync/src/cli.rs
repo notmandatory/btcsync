@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use crate::config::{BankConfig, Config};
-use crate::contact::{Contact, ContactName};
+use crate::contact::{Contact, ContactName, ContactService};
 use crate::cost_basis::ExchangeRateSource::CoindeskDayOpen;
 use crate::invoice::{DueDate, Invoice, InvoiceItem, PaymentMethod};
 use crate::open_sqlite_connection;
@@ -13,7 +13,7 @@ use chrono::{DateTime, Local, Utc};
 use clap::{Parser, Subcommand};
 use dialoguer::theme::ColorfulTheme;
 use dialoguer::{Confirm, FuzzySelect, Input, MultiSelect, Password, Select};
-use nostr_sdk::{PublicKey, ToBech32};
+use nostr_sdk::PublicKey;
 use rust_decimal::Decimal;
 use rust_decimal::prelude::FromPrimitive;
 use std::collections::HashMap;
@@ -55,9 +55,9 @@ pub enum CliSubCommand {
     /// Invoice sub-commands
     #[command(subcommand)]
     Invoice(InvoiceSubCommand),
-    /// Bill Pay sub-commands
+    /// Payment sub-commands
     #[command(subcommand)]
-    BillPay(BillPaySubCommand),
+    Payment(PaymentSubCommand),
     /// Wallet sub-commands
     #[command(subcommand)]
     Wallet(WalletSubCommand),
@@ -94,10 +94,10 @@ pub enum InvoiceSubCommand {
     Sync,
 }
 
-/// Bill Pay sub-commands.
+/// Payment sub-commands.
 #[derive(Debug, Subcommand, Clone, PartialEq)]
 #[command(rename_all = "snake")]
-pub enum BillPaySubCommand {
+pub enum PaymentSubCommand {
     /// Get details for a BTC batch payment
     Details,
     /// Create new BTC batch payment
@@ -392,17 +392,37 @@ pub fn ap_invoice_memo_input(invoice: &mut Invoice) {
     }
 }
 
-struct InvoiceSummary(Invoice);
+struct InvoiceSummary((Invoice, String));
 impl Display for InvoiceSummary {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} to buyer: {} total: {}", self.0.id(), self.0.buyer().to_bech32().unwrap(), self.0.total())
+        let date: DateTime<Utc> = self.0.0.id().datetime().into();
+        let date = date.format("%Y-%m-%d").to_string();
+        let date_part = &self.0.0.id().to_string()[..10];
+        let id_part = &self.0.0.id().to_string()[10..];
+        write!(
+            f,
+            "{} {}_{} to buyer: {} total: {}",
+            date,
+            date_part,
+            id_part,
+            self.0.1,
+            self.0.0.total()
+        )
     }
 }
 
-pub fn select_invoices_input(invoices: Vec<Invoice>) -> Vec<Invoice> {
+pub fn select_invoices_input(
+    invoices: Vec<Invoice>,
+    contact_service: &ContactService,
+) -> Vec<Invoice> {
     let invoice_nums = invoices
         .into_iter()
-        .map(InvoiceSummary)
+        .map(|inv| {
+            let buyer = contact_service
+                .get_contact(&inv.buyer())
+                .expect("invalid buyer");
+            InvoiceSummary((inv, buyer.name()))
+        })
         .collect::<Vec<_>>();
     let selections = MultiSelect::with_theme(&ColorfulTheme::default())
         .with_prompt("invoices")
@@ -413,7 +433,7 @@ pub fn select_invoices_input(invoices: Vec<Invoice>) -> Vec<Invoice> {
         .into_iter()
         .enumerate()
         .filter(|(index, _inv_num)| selections.contains(index))
-        .map(|(_index, inv_num)| inv_num.0)
+        .map(|(_index, inv_num)| inv_num.0.0)
         .collect()
 }
 

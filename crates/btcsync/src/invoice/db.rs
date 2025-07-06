@@ -139,17 +139,10 @@ impl<'db> InvoiceDb<'db> {
     }
 
     pub fn insert_ap_invoice(&self, invoice: &Invoice) {
-        self.insert_invoice(
-            invoice,
-            AP_INVOICE_ID_TABLE,
-            AP_INVOICE_BTC_ADDRESS_TABLE,
-        );
+        self.insert_invoice(invoice, AP_INVOICE_ID_TABLE, AP_INVOICE_BTC_ADDRESS_TABLE);
     }
 
-    fn get_invoices(
-        &self,
-        invoice_id_table: TableDefinition<InvoiceId, Invoice>,
-    ) -> Vec<Invoice> {
+    fn get_invoices(&self, invoice_id_table: TableDefinition<InvoiceId, Invoice>) -> Vec<Invoice> {
         let read_tx = self
             .0
             .begin_read()
@@ -174,10 +167,7 @@ impl<'db> InvoiceDb<'db> {
         self.get_invoices(AR_INVOICE_ID_TABLE)
     }
 
-    pub fn get_ap_invoice(
-        &self,
-        invoice_id: InvoiceId,
-    ) -> Option<Invoice> {
+    pub fn get_ap_invoice(&self, invoice_id: InvoiceId) -> Option<Invoice> {
         self.get_invoice(invoice_id, AP_INVOICE_ID_TABLE)
     }
 
@@ -186,11 +176,7 @@ impl<'db> InvoiceDb<'db> {
     }
 
     pub fn insert_ar_invoice(&self, invoice: &Invoice) {
-        self.insert_invoice(
-            invoice,
-            AR_INVOICE_ID_TABLE,
-            AR_INVOICE_BTC_ADDRESS_TABLE,
-        );
+        self.insert_invoice(invoice, AR_INVOICE_ID_TABLE, AR_INVOICE_BTC_ADDRESS_TABLE);
     }
 
     pub fn get_ar_invoice(&self, invoice_id: InvoiceId) -> Option<Invoice> {
@@ -260,9 +246,7 @@ mod test {
     use nostr_sdk::Keys;
     use rust_decimal::Decimal;
     use std::str::FromStr;
-    use std::time::SystemTime;
     use tempfile::NamedTempFile;
-    use ulid::Ulid;
 
     #[test]
     fn test_insert_invoice() {
@@ -287,8 +271,6 @@ mod test {
             "Consulting",
         )];
 
-        let date_time = Utc::now();
-        let ulid = Ulid::from_datetime(date_time.into());
         let seller_keys = Keys::generate();
         let buyer_keys = Keys::generate();
         let new_invoice = Invoice::new(
@@ -328,7 +310,6 @@ mod test {
         let seller_keys = Keys::generate();
         let buyer_keys = Keys::generate();
         let new_invoice = Invoice::new(
-            "INV-2025-06-00001",
             seller_keys.public_key,
             buyer_keys.public_key,
             Utc::now(),
@@ -339,16 +320,14 @@ mod test {
         invoice_db.insert_ap_invoice(&new_invoice);
         dbg!(&new_invoice);
         dbg!(&new_invoice.total());
-        let seller_keys = Keys::generate();
 
-        let get_invoice = invoice_db.get_ap_invoice(&seller_keys.public_key, "INV-2025-06-00001");
+        let get_invoice = invoice_db.get_ap_invoice(new_invoice.id());
         dbg!(&get_invoice);
 
         let mut updated_invoice = new_invoice.clone();
         updated_invoice.set_memo("new updated memo.");
         invoice_db.insert_ap_invoice(&updated_invoice);
-        let get_updated_invoice =
-            invoice_db.get_ap_invoice(&seller_keys.public_key, "INV-2025-06-00001");
+        let get_updated_invoice = invoice_db.get_ap_invoice(new_invoice.id());
         dbg!(&get_updated_invoice);
         dbg!(&updated_invoice.due_date());
     }
@@ -377,7 +356,6 @@ mod test {
         let seller_keys = Keys::generate();
         let buyer_keys = Keys::generate();
         let new_invoice = Invoice::new(
-            "INV-2025-06-00001",
             seller_keys.public_key,
             buyer_keys.public_key,
             Utc::now(),
@@ -387,33 +365,7 @@ mod test {
         );
         invoice_db.insert_ap_invoice(&new_invoice);
         dbg!(&new_invoice);
-        let get_invoice = invoice_db.get_ap_invoice(&seller_keys.public_key, "INV-2025-06-00001");
+        let get_invoice = invoice_db.get_ap_invoice(new_invoice.id());
         dbg!(&get_invoice);
-    }
-
-    #[test]
-    fn test_ar_invoice_num() {
-        let ulid = Ulid::new();
-        let ulid_bytes = ulid.to_bytes();
-
-        let temp_db_file = NamedTempFile::new()
-            .expect("Failed to create named temp file")
-            .into_temp_path()
-            .to_path_buf();
-        let db = Database::create(temp_db_file).expect("failed to create database");
-        let invoice_db = InvoiceDb::new(&db);
-        let keys1 = Keys::generate();
-        dbg!(keys1.public_key.to_string());
-        let ar_1 = invoice_db.next_ar_invoice_number(keys1.public_key);
-        dbg!(&ar_1);
-        let ar_2 = invoice_db.next_ar_invoice_number(keys1.public_key);
-        dbg!(&ar_2);
-
-        let keys2 = Keys::generate();
-        dbg!(keys2.public_key.to_string());
-        let ar_1 = invoice_db.next_ar_invoice_number(keys2.public_key);
-        dbg!(&ar_1);
-        let ar_2 = invoice_db.next_ar_invoice_number(keys2.public_key);
-        dbg!(&ar_2);
     }
 }

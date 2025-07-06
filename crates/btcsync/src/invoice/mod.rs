@@ -8,20 +8,20 @@ use crate::contact::{Contact, ContactService};
 use crate::cost_basis::ExchangeRateSource;
 use crate::invoice::Status::Sent;
 use crate::invoice::db::InvoiceDb;
+use crate::ulid_id;
 use bdk_wallet::bitcoin::Address;
 use bdk_wallet::bitcoin::address::NetworkUnchecked;
 use chrono::{DateTime, TimeDelta, Utc};
 use nostr_sdk::prelude::Events;
 use nostr_sdk::{PublicKey, ToBech32};
 use redb::Database;
+use redb_derive::RedbSerdeValue;
 use rust_decimal::Decimal;
 use rust_decimal::prelude::Zero;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;
 use std::ops::Add;
 use std::time::Duration;
-use redb_derive::RedbSerdeValue;
-use crate::ulid_id;
 
 const AR_INVOICE_NUM_PREFIX: &str = "INV-";
 
@@ -54,10 +54,7 @@ impl<'db> InvoiceService<'db> {
         self.db.get_ap_invoices()
     }
 
-    pub fn get_ap_invoice<S: Into<String>>(
-        &self,
-        invoice_id: InvoiceId,
-    ) -> Option<Invoice> {
+    pub fn get_ap_invoice<S: Into<String>>(&self, invoice_id: InvoiceId) -> Option<Invoice> {
         self.db.get_ap_invoice(invoice_id)
     }
 
@@ -118,7 +115,7 @@ impl<'db> InvoiceService<'db> {
             .pubkey(id.npub())
             .kind(nostr_sdk::Kind::GiftWrap);
         let events: Events = client
-            .fetch_events(gift_wrap_filter, Duration::from_secs(60))
+            .fetch_events(gift_wrap_filter, Duration::from_secs(5))
             .await
             .expect("unable to fetch events");
 
