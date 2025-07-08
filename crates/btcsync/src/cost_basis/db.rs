@@ -1,7 +1,7 @@
 // Copyright (c) 2025 BTCSync Contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use super::{BtcBuy, BtcBuyId, BtcSell, BtcSellId};
+use super::types::{BtcBuy, BtcBuyId, BtcSell, BtcSellId};
 use bdk_wallet::bitcoin::Amount;
 use chrono::{DateTime, Utc};
 use log::debug;
@@ -447,7 +447,7 @@ impl redb::Value for BtcSell {
 mod test {
     use super::*;
     use crate::cost_basis::test::test_btc_buys;
-    use crate::cost_basis::{CostBasis, CurrencyCode, ExchangeRate, ExchangeRateSource};
+    use crate::cost_basis::types::{CostBasis, CurrencyCode, ExchangeRate, ExchangeRateSource};
     use tempfile::NamedTempFile;
 
     #[test]

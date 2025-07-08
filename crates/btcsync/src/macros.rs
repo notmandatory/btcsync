@@ -24,7 +24,7 @@ macro_rules! ulid_id {
                 Self(ulid::Ulid::new())
             }
 
-            pub fn from_datetime(date_time: chrono::DateTime<Utc>) -> Self {
+            pub fn from_datetime(date_time: chrono::DateTime<chrono::Utc>) -> Self {
                 Self(ulid::Ulid::from_datetime(date_time.into()))
             }
         }

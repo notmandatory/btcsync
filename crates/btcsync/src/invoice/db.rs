@@ -1,7 +1,7 @@
 // Copyright (c) 2025 BTCSync Contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use crate::invoice::{Invoice, InvoiceId};
+use crate::invoice::types::{Invoice, InvoiceId};
 use bdk_wallet::bitcoin::Address;
 use redb::{Database, ReadableTable, TableDefinition};
 
@@ -57,7 +57,7 @@ impl<'db> InvoiceDb<'db> {
             .begin_write()
             .expect("failed to begin write transaction");
         {
-            let invoice_id = invoice.id;
+            let invoice_id = invoice.id();
             let mut invoice_id_table = write_tx
                 .open_table(invoice_id_table)
                 .expect("failed to open invoice id table");
@@ -239,8 +239,8 @@ impl<'db> InvoiceDb<'db> {
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::cost_basis::ExchangeRateSource::CoindeskDayOpen;
-    use crate::invoice::{DueDate, InvoiceItem, PaymentMethod};
+    use crate::cost_basis::types::ExchangeRateSource::CoindeskDayOpen;
+    use crate::invoice::types::{DueDate, InvoiceItem, PaymentMethod};
     use bdk_wallet::bitcoin::Address;
     use chrono::Utc;
     use nostr_sdk::Keys;

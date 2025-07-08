@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use crate::config::{BankConfig, Config};
-use crate::contact::{Contact, ContactName, ContactService};
-use crate::cost_basis::ExchangeRateSource::CoindeskDayOpen;
-use crate::invoice::{DueDate, Invoice, InvoiceItem, PaymentMethod};
+use crate::contact::ContactService;
+use crate::contact::types::{Contact, ContactName};
+use crate::cost_basis::types::ExchangeRateSource::CoindeskDayOpen;
+use crate::invoice::types::{DueDate, Invoice, InvoiceItem, PaymentMethod};
 use crate::open_sqlite_connection;
 use bdk_wallet::bitcoin::Address;
 use bdk_wallet::rusqlite::Connection;

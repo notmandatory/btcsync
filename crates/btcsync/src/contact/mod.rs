@@ -2,19 +2,19 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 pub mod db;
+pub mod types;
 
 use crate::contact::db::ContactDb;
+use crate::contact::types::Contact;
 use aes_gcm_siv::aead::Aead;
 use aes_gcm_siv::{Aes256GcmSiv, Key, KeyInit, Nonce};
 use hmac::Hmac;
 use nostr_sdk::secp256k1::rand;
 use nostr_sdk::secp256k1::rand::Rng;
-use nostr_sdk::{Keys, PublicKey, SecretKey, ToBech32};
+use nostr_sdk::{Keys, PublicKey, SecretKey};
 use pbkdf2::pbkdf2;
 use redb::Database;
-use serde::{Deserialize, Serialize};
 use sha2::Sha256;
-use std::fmt::{Display, Formatter};
 use std::num::NonZeroU32;
 
 pub(super) struct ContactService<'db>(ContactDb<'db>);
@@ -67,96 +67,6 @@ impl<'db> ContactService<'db> {
 
     pub fn get_event(&self, event_id: nostr_sdk::EventId) -> Option<nostr_sdk::Event> {
         self.0.get_event(event_id)
-    }
-}
-
-#[derive(Serialize, Deserialize, Debug, PartialOrd, Ord, PartialEq, Eq, Clone)]
-pub struct Contact {
-    /// Nostr public key.
-    npub: PublicKey,
-    /// Display name.
-    display_name: Option<String>,
-    /// NIP-05 name.
-    nostr_nip05: Option<String>,
-    /// Nostr relays.
-    relays: Vec<String>,
-    /// Physical addresses, eg. general, billing, shipping, etc.
-    addresses: Vec<(ContactPurpose, String)>,
-    /// App ids, eg. phone, email, signal, etc.
-    app_ids: Vec<(ContactApp, ContactPurpose, String)>,
-}
-
-#[derive(Serialize, Deserialize, Debug, PartialOrd, Ord, PartialEq, Eq, Clone)]
-pub enum ContactPurpose {
-    Billing,
-    General,
-    Shipping,
-    Custom(String),
-}
-
-#[derive(Serialize, Deserialize, Debug, PartialOrd, Ord, PartialEq, Eq, Clone)]
-pub enum ContactApp {
-    Email,
-    Phone,
-    Custom(String),
-}
-
-impl Contact {
-    pub fn new(npub: PublicKey, display_name: Option<String>) -> Self {
-        Self {
-            npub,
-            display_name,
-            nostr_nip05: None,
-            relays: vec![],
-            addresses: vec![],
-            app_ids: vec![],
-        }
-    }
-
-    pub fn name(&self) -> String {
-        if self.display_name.is_some() {
-            self.display_name.as_ref().unwrap().to_string()
-        } else if self.nostr_nip05.is_some() {
-            self.nostr_nip05.as_ref().unwrap().to_string()
-        } else {
-            self.npub
-                .to_bech32()
-                .expect("unable to convert npub to bech32")
-        }
-    }
-
-    pub fn npub(&self) -> PublicKey {
-        self.npub
-    }
-
-    pub fn relays(&self) -> &[String] {
-        &self.relays
-    }
-
-    pub fn add_relays(&mut self, relays: Vec<String>) {
-        self.relays.extend(relays);
-    }
-
-    pub fn remove_relays(&mut self, relays: Vec<String>) {
-        self.relays.retain(|r| !relays.contains(r));
-    }
-
-    pub fn summary(&self) {
-        println!(
-            "{}, Name: {}",
-            self.npub
-                .to_bech32()
-                .expect("could not convert npub to bech32"),
-            self.name(),
-        )
-    }
-}
-
-#[derive(Debug)]
-pub struct ContactName(pub Contact);
-impl Display for ContactName {
-    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.0.name())
     }
 }
 

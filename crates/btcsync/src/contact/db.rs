@@ -1,7 +1,8 @@
 // Copyright (c) 2025 BTCSync Contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use super::{Contact, decrypt_nsec, encrypt_nsec};
+use super::types::Contact;
+use super::{decrypt_nsec, encrypt_nsec};
 use nostr_sdk::SecretKey;
 use nostr_sdk::{Event, EventId, PublicKey};
 use redb::{Database, ReadableTable, TableDefinition, Value};
@@ -51,7 +52,7 @@ impl<'db> ContactDb<'db> {
                 .open_table(CONTACT_NPUB_TABLE)
                 .expect("failed to open contact npub table");
             contact_table
-                .insert(&contact.npub.to_bytes(), contact)
+                .insert(&contact.npub().to_bytes(), contact)
                 .expect("failed to insert contact into contact table");
         }
         write_tx.commit().expect("failed to commit transaction");
@@ -69,14 +70,14 @@ impl<'db> ContactDb<'db> {
 
             let enc_nsec = encrypt_nsec(nsec, password);
             identity_table
-                .insert(&contact.npub.to_bytes(), &enc_nsec)
+                .insert(&contact.npub().to_bytes(), &enc_nsec)
                 .expect("failed to insert identity into identity table");
 
             let mut contact_table = write_tx
                 .open_table(CONTACT_NPUB_TABLE)
                 .expect("failed to open contact npub table");
             contact_table
-                .insert(&contact.npub.to_bytes(), contact)
+                .insert(&contact.npub().to_bytes(), contact)
                 .expect("failed to insert contact into contact table");
         }
         write_tx.commit().expect("failed to commit transaction");

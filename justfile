@@ -36,7 +36,7 @@ stop: stop-regtest stop-nostr
 
 # clean app and nostr daemons data
 [group('dev')]
-clean: clean-app clean-nostr
+clean: stop-nostr clean-app clean-nostr start-nostr
 
 # start regtest bitcoind in default test data directory
 [group('regtest')]

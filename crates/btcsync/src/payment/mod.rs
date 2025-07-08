@@ -2,21 +2,22 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 mod db;
+pub mod types;
 
 use crate::config::Config;
 use crate::contact::ContactService;
-use crate::cost_basis::{CostBasisService, ExchangeRateSource};
-use crate::invoice::{Invoice, InvoiceService, PaymentMethod};
+use crate::cost_basis::{CostBasisService, types::ExchangeRateSource};
+use crate::invoice::InvoiceService;
+use crate::invoice::types::{Invoice, InvoiceId, PaymentMethod};
 use crate::payment::db::BtcPaymentDb;
+use crate::payment::types::BtcPayment;
 use bdk_wallet::PersistedWallet;
-use bdk_wallet::bitcoin::{Amount, FeeRate, Psbt};
+use bdk_wallet::bitcoin::{Amount, FeeRate};
 use bdk_wallet::rusqlite::Connection;
-use chrono::{DateTime, Utc};
-use nostr_sdk::PublicKey;
+use chrono::Utc;
 use redb::Database;
 use rust_decimal::Decimal;
 use rust_decimal::prelude::ToPrimitive;
-use serde::{Deserialize, Serialize};
 
 pub(super) struct BtcPaymentService<'db> {
     db: BtcPaymentDb<'db>,
@@ -44,7 +45,7 @@ impl<'db> BtcPaymentService<'db> {
         ap_invoices: Vec<Invoice>,
     ) -> BtcPayment {
         // look up invoice, get payment address, lookup exchange rate, calc btc amount
-        let date_time = Utc::now();
+        let date = Utc::now();
         let address_amounts = ap_invoices
             .iter()
             .flat_map(|invoice| {
@@ -67,7 +68,7 @@ impl<'db> BtcPaymentService<'db> {
                                     self.cost_basis_service.get_day_open(
                                         coindesk_apikey,
                                         currency,
-                                        date_time,
+                                        date,
                                     )
                                 }
                                 ExchangeRateSource::CoindeskSpot => {
@@ -102,19 +103,8 @@ impl<'db> BtcPaymentService<'db> {
         let psbt = builder.finish().expect("could not build psbt from wallet");
         dbg!(&psbt.to_string());
         // TODO add btc sell records??
-        let ap_invoice_ids = ap_invoices
-            .iter()
-            .map(|invoice| (invoice.seller(), invoice.id().to_string()))
-            .collect();
-        let number = self.db.next_btc_payment_number(date_time);
-        let payment = BtcPayment {
-            number,
-            status: Status::New,
-            wallet_name,
-            date: date_time,
-            psbt,
-            invoice_ids: ap_invoice_ids,
-        };
+        let ap_invoice_ids = ap_invoices.iter().map(|invoice| invoice.id()).collect();
+        let payment = BtcPayment::new(wallet_name, date, psbt, ap_invoice_ids);
         self.db.insert_btc_payment(&payment);
         payment
     }
@@ -123,78 +113,7 @@ impl<'db> BtcPaymentService<'db> {
         self.db.get_payments()
     }
 
-    pub fn get_payment_for_invoice(&self, invoice_id: &(PublicKey, String)) -> Option<BtcPayment> {
-        self.db.get_btc_payment_by_invoice(invoice_id)
+    pub fn get_payment_for_invoice(&self, invoice_id: InvoiceId) -> Option<BtcPayment> {
+        self.db.get_btc_payment_by_invoice(&invoice_id)
     }
-}
-
-/// A bitcoin transaction that pays multiple vendor invoices due at the same time from a given
-/// bitcoin wallet. Each invoice has a bitcoin address to send payment to as specified by its
-/// payment method.
-#[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]
-pub struct BtcPayment {
-    // batch number
-    number: String,
-    // status
-    status: Status,
-    // wallet name
-    wallet_name: String,
-    // payment date and time
-    date: DateTime<Utc>,
-    // partially or fully signed transaction
-    psbt: Psbt,
-    // invoices paid (seller npub, invoice number)
-    invoice_ids: Vec<(PublicKey, String)>,
-}
-
-impl BtcPayment {
-    pub fn number(&self) -> &str {
-        &self.number
-    }
-
-    pub fn status(&self) -> &Status {
-        &self.status
-    }
-
-    pub fn wallet_name(&self) -> &str {
-        &self.wallet_name
-    }
-
-    pub fn date(&self) -> &DateTime<Utc> {
-        &self.date
-    }
-
-    pub fn psbt(&self) -> &Psbt {
-        &self.psbt
-    }
-
-    pub fn invoice_ids(&self) -> &Vec<(PublicKey, String)> {
-        &self.invoice_ids
-    }
-
-    pub fn tx_fee(&self) -> Amount {
-        self.psbt
-            .fee()
-            .expect("could not get fee from psbt")
-            .clone()
-    }
-}
-
-#[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]
-pub enum Status {
-    New,
-    /// PSBT sent to signers
-    Sent,
-    /// PSBT partially signed
-    Signing,
-    /// PSBT fully signed and finalized
-    Signed,
-    /// bitcoin Tx broadcast
-    Broadcast,
-    /// bitcoin Tx confirming 1..6 blocks deep
-    Pending,
-    /// bitcoin Tx confirmed > 6 blocks deep
-    Confirmed,
-    /// buyer voided before broadcast (or double spent input?)
-    Void,
 }

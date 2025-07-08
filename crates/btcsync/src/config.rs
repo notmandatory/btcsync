@@ -1,7 +1,8 @@
 // Copyright (c) 2025 BTCSync Contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use crate::cost_basis::{CostBasisMethod, CurrencyCode, ExchangeRateSource};
+use crate::cost_basis::types::CostBasisMethod;
+use crate::cost_basis::types::{CurrencyCode, ExchangeRateSource};
 use bdk_wallet::bitcoin::Network;
 use bdk_wallet::descriptor::ExtendedDescriptor;
 use nostr_sdk::PublicKey;

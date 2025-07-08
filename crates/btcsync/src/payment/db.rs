@@ -1,30 +1,22 @@
 // Copyright (c) 2025 BTCSync Contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use crate::contact::db::NPubBytes;
-use crate::payment::BtcPayment;
+use crate::invoice::types::InvoiceId;
+use crate::payment::types::{BtcPayment, BtcPaymentId};
 use bdk_wallet::bitcoin::Txid;
-use chrono::{DateTime, Datelike, Utc};
-use nostr_sdk::PublicKey;
 use redb::{Database, ReadableTable, TableDefinition};
 
 // number -> btc payment
-const BTC_PAYMENT_ID_TABLE: TableDefinition<String, BtcPayment> =
+const BTC_PAYMENT_ID_TABLE: TableDefinition<BtcPaymentId, BtcPayment> =
     TableDefinition::new("btc_payment_id_table");
 
-// ap invoice Txid -> btc payment number
-const BTC_PAYMENT_TX_TABLE: TableDefinition<String, String> =
+// ap invoice btc txid -> btc payment number
+const BTC_PAYMENT_TX_TABLE: TableDefinition<String, BtcPaymentId> =
     TableDefinition::new("btc_payment_tx_table");
 
 // ap invoice id -> btc payment number
-const BTC_PAYMENT_INVOICE_TABLE: TableDefinition<(NPubBytes, String), String> =
+const BTC_PAYMENT_INVOICE_TABLE: TableDefinition<InvoiceId, BtcPaymentId> =
     TableDefinition::new("btc_payment_invoice_table");
-
-const BTC_PAYMENT_NUM_PREFIX: &str = "PMT-";
-
-// year, month -> number
-const BTC_PAYMENT_NUM_TABLE: TableDefinition<(u32, u32), u32> =
-    TableDefinition::new("btc_payment_num_table");
 
 pub(super) struct BtcPaymentDb<'db>(&'db Database);
 
@@ -42,9 +34,6 @@ impl<'db> BtcPaymentDb<'db> {
             write_tx
                 .open_table(BTC_PAYMENT_INVOICE_TABLE)
                 .expect("failed to open btc payment invoice table for write");
-            write_tx
-                .open_table(BTC_PAYMENT_NUM_TABLE)
-                .expect("failed to open btc payment num table for write");
         }
         write_tx.commit().expect("failed to commit transaction");
         BtcPaymentDb(db)
@@ -57,12 +46,12 @@ impl<'db> BtcPaymentDb<'db> {
             .begin_write()
             .expect("failed to begin write transaction");
         {
-            let btc_payment_id = btc_payment.number.clone();
+            let btc_payment_id = btc_payment.id();
             let mut payment_id_table = write_tx
                 .open_table(BTC_PAYMENT_ID_TABLE)
                 .expect("failed to open invoice id table");
             let found = payment_id_table
-                .insert(&btc_payment_id, btc_payment)
+                .insert(btc_payment_id, btc_payment)
                 .expect("failed to insert new btc payment")
                 .map(|p| p.value());
             let mut payment_tx_table = write_tx
@@ -77,23 +66,23 @@ impl<'db> BtcPaymentDb<'db> {
                 payment_tx_table
                     .remove(&found_txid.to_string())
                     .expect("failed to remove txid");
-                let found_invoice_ids = found.invoice_ids();
-                found_invoice_ids.iter().for_each(|(npub, number)| {
+                let found_invoice_ids = found.ap_invoice_ids();
+                found_invoice_ids.iter().for_each(|invoice_id| {
                     payment_invoice_table
-                        .remove((npub.as_bytes().clone(), number.clone()))
+                        .remove(invoice_id)
                         .expect("failed to remove invoice id");
                 })
             }
             // re-insert associated btc tx id for payment psbt
             payment_tx_table
                 .insert(
-                    &btc_payment.psbt.unsigned_tx.compute_txid().to_string(),
-                    &btc_payment_id,
+                    &btc_payment.psbt().unsigned_tx.compute_txid().to_string(),
+                    btc_payment_id,
                 )
                 .expect("failed to insert btc payment txid");
-            btc_payment.invoice_ids().iter().for_each(|(npub, number)| {
+            btc_payment.ap_invoice_ids().iter().for_each(|invoice_id| {
                 payment_invoice_table
-                    .insert(&(npub.as_bytes().clone(), number.clone()), &btc_payment_id)
+                    .insert(invoice_id, btc_payment_id)
                     .expect("failed to insert invoice id");
             });
             btc_payment_id
@@ -103,7 +92,7 @@ impl<'db> BtcPaymentDb<'db> {
             .expect("failed to commit new invoice transaction");
     }
 
-    pub fn get_btc_payment(&self, btc_payment_id: &String) -> Option<BtcPayment> {
+    pub fn get_btc_payment(&self, btc_payment_id: &BtcPaymentId) -> Option<BtcPayment> {
         let read_tx = self
             .0
             .begin_read()
@@ -140,10 +129,7 @@ impl<'db> BtcPaymentDb<'db> {
         })
     }
 
-    pub fn get_btc_payment_by_invoice(
-        &self,
-        invoice_id: &(PublicKey, String),
-    ) -> Option<BtcPayment> {
+    pub fn get_btc_payment_by_invoice(&self, invoice_id: &InvoiceId) -> Option<BtcPayment> {
         let read_tx = self
             .0
             .begin_read()
@@ -154,9 +140,8 @@ impl<'db> BtcPaymentDb<'db> {
         let btc_payment_invoice_table = read_tx
             .open_table(BTC_PAYMENT_INVOICE_TABLE)
             .expect("failed to open btc_payment ap invoice table");
-        let (npub, number) = invoice_id;
         let btc_payment_id = btc_payment_invoice_table
-            .get(&(npub.as_bytes().clone(), number.clone()))
+            .get(invoice_id)
             .expect("failed to get btc payment number by invoice id")
             .map(|id| id.value());
         btc_payment_id.and_then(|id| {
@@ -182,38 +167,6 @@ impl<'db> BtcPaymentDb<'db> {
             .map(|(key_ag, payment_ag)| (key_ag.value(), payment_ag.value()))
             .map(|(_id, payment)| payment)
             .collect::<Vec<_>>()
-    }
-
-    pub fn next_btc_payment_number(&self, date: DateTime<Utc>) -> String {
-        let write_tx = self
-            .0
-            .begin_write()
-            .expect("failed to begin write transaction");
-        let next = {
-            let mut btc_payment_num_table = write_tx
-                .open_table(BTC_PAYMENT_NUM_TABLE)
-                .expect("failed to open btc payment number table for write");
-
-            let year = date.year() as u32;
-            let month = date.month();
-            let current_num = btc_payment_num_table
-                .get(&(year, month))
-                .expect("failed to get btc payment number");
-            let next_num = current_num
-                .map(|ar_next_num| ar_next_num.value() + 1)
-                .unwrap_or(1);
-            btc_payment_num_table
-                .insert(&(year, month), next_num)
-                .expect("failed to insert next btc payment number");
-            format!(
-                "{}{}-{:02}-{:05}",
-                BTC_PAYMENT_NUM_PREFIX, year, month, next_num
-            )
-        };
-        write_tx
-            .commit()
-            .expect("failed to commit new btc payment number");
-        next
     }
 }
 

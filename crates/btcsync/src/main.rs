@@ -14,12 +14,10 @@ use crate::cli::{
 use crate::config::Config;
 use crate::contact::ContactService;
 use crate::cost_basis::CostBasisService;
-use crate::cost_basis::{
-    BtcBuy, CostBasisMethod, ExchangeRate, calc_btc_sell_by_lots_average,
-    calc_btc_sell_by_lots_in_order,
-};
+use crate::cost_basis::types::{BtcBuy, CostBasisMethod, ExchangeRate};
+use crate::cost_basis::{calc_btc_sell_by_lots_average, calc_btc_sell_by_lots_in_order};
 use crate::invoice::InvoiceService;
-use crate::invoice::Status::{BtcConfirmed, BtcConfirming};
+use crate::invoice::types::Status::{BtcConfirmed, BtcConfirming};
 use bdk_bitcoind_rpc::Emitter;
 use bdk_bitcoind_rpc::bitcoincore_rpc::{Auth, Client, RpcApi};
 use bdk_wallet::KeychainKind::{External, Internal};
@@ -41,6 +39,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
+mod account;
 mod bitcoin;
 mod cli;
 mod config;
@@ -187,7 +186,7 @@ async fn main() {
                     .into_iter()
                     .filter(|inv| {
                         btc_payment_service
-                            .get_payment_for_invoice(&(inv.seller(), inv.id().to_string()))
+                            .get_payment_for_invoice(inv.id())
                             .is_none()
                     })
                     .collect::<Vec<_>>();
@@ -215,7 +214,7 @@ async fn main() {
             PaymentSubCommand::List => btc_payment_service.get_payments().iter().for_each(|pay| {
                 println!(
                     "{} status:{:?}, date: {}, fee: {}",
-                    pay.number(),
+                    pay.id(),
                     pay.status(),
                     pay.date(),
                     pay.tx_fee()
