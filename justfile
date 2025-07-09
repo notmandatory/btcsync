@@ -131,7 +131,7 @@ broadcast tx wallet=default_wallet:
 [group('nostr')]
 start-nostr:
     @echo "Nostr relay starting"
-    nostr-rs-relay -c test-nostr-config.toml & echo $! > {{default_testdata}}/nostr/nostr.pid
+    nostr-rs-relay -c {{default_testdata}}/nostr/nostr-config.toml & echo $! > {{default_testdata}}/nostr/nostr.pid
     @echo "Nostr process started with PID: $(cat {{default_testdata}}/nostr/nostr.pid)"
 
 # stop nostr

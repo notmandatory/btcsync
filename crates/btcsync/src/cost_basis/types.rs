@@ -3,6 +3,7 @@
 
 use bdk_bitcoind_rpc::bitcoincore_rpc::bitcoin::Amount;
 use chrono::{DateTime, Utc};
+use redb_derive::RedbSerdeValue;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use std::fmt::{Debug, Display};
@@ -92,7 +93,7 @@ impl FromStr for CostBasisMethod {
 pub type BtcBuyId = u32;
 
 /// Used to track the fiat cost for BTC bought.
-#[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone, RedbSerdeValue)]
 pub struct BtcBuy {
     // Date and time of buy
     pub date_time: DateTime<Utc>,
@@ -137,7 +138,7 @@ pub enum CostBasis {
 pub type BtcSellId = u32;
 
 /// Used to track the fiat cost basis for BTC sold.
-#[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone, RedbSerdeValue)]
 pub struct BtcSell {
     /// Date and time of sale
     pub date_time: DateTime<Utc>,

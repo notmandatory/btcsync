@@ -2,52 +2,154 @@ use crate::invoice::types::InvoiceId;
 use crate::payment::types::BtcPaymentId;
 use crate::ulid_id;
 use chrono::{DateTime, Utc};
-use redb_derive::{DisplayEnum, RedbSerdeKey, RedbSerdeValue};
+use redb_derive::RedbSerdeValue;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 
 ulid_id!(AccountId);
 
-/// Account number.
+/// General ledger account number.
 pub type AccountNumber = u32;
 
-/// Account type.
+/// General ledger account types.
 #[derive(Serialize, Deserialize, Ord, PartialOrd, Debug, Clone, Eq, PartialEq)]
+#[serde(rename_all = "lowercase")]
 pub enum AccountType {
-    /// Balance sheet account.
-    Balance(BalanceAccountType),
-    /// Income statement account.
-    Income(IncomeAccountType),
-}
-
-/// Balance sheet account type.
-#[derive(Serialize, Deserialize, DisplayEnum, Ord, PartialOrd, Debug, Clone, Eq, PartialEq)]
-pub enum BalanceAccountType {
-    // positive balance
-    Assets,
-    // negative balance
+    /// Asset account.
+    ///
+    /// Has a positive (debit) balance.
+    ///
+    /// Current Assets (converted to cash within 1 year):
+    ///
+    /// Cash and Cash Equivalents - checking accounts, savings, money market accounts
+    /// Accounts Receivable - money owed by customers
+    /// Inventory - goods for sale or raw materials
+    /// Prepaid Expenses - insurance, rent, or other expenses paid in advance
+    /// Short-term Investments - CDs, treasury bills
+    ///
+    /// Non-Current Assets (long-term):
+    ///
+    /// Property, Plant & Equipment (PP&E) - buildings, land, machinery, vehicles
+    /// Less: Accumulated Depreciation - reduces PP&E value over time
+    /// Intangible Assets - patents, trademarks, goodwill
+    /// Long-term Investments - stocks, bonds held for >1 year
+    Asset,
+    /// Liability account.
+    ///
+    /// Has a negative (credit) balance.
+    ///
+    /// Current Liabilities (due within 1 year):
+    ///
+    /// Accounts Payable - money owed to suppliers
+    /// Accrued Expenses - wages, taxes, utilities owed but not yet paid
+    /// Short-term Loans - lines of credit, current portion of long-term debt
+    /// Unearned Revenue - customer payments received before delivering goods/services
+    ///
+    /// Non-Current Liabilities (long-term):
+    ///
+    /// Long-term Debt - mortgages, equipment loans, SBA loans
+    /// Notes Payable - promissory notes due after 1 year
+    /// Deferred Tax Liabilities - taxes owed in future periods
+    Liability,
+    /// Equity account.
+    ///
+    /// Has a negative (credit) balance.
+    ///
+    /// Owner's Equity (sole proprietorship) or Capital (partnership)
+    /// Common Stock (corporation)
+    /// Retained Earnings - accumulated profits kept in the business
+    /// Additional Paid-in Capital - investor contributions above par value
     Equity,
-    // negative balance
-    Liabilities,
-}
-
-/// Income statement account type.
-#[derive(Serialize, Deserialize, DisplayEnum, Ord, PartialOrd, Debug, Clone, Eq, PartialEq)]
-pub enum IncomeAccountType {
-    // positive balance
-    Expense,
-    // negative balance
+    /// Revenue (Income) account.
+    ///
+    /// Has a negative (credit) balance.
+    ///
+    /// Sales Revenue:
+    ///
+    /// Sales Revenue - income from selling goods or services
+    /// Service Revenue - income from providing services
+    /// Interest Income - earnings from investments or loans
+    /// Other Revenue - miscellaneous income sources
+    ///
+    /// Sales Adjustments:
+    ///
+    /// Sales Returns and Allowances - refunds and discounts given
+    /// Sales Discounts - early payment discounts offered
+    /// Net Sales = Gross Sales - Returns - Allowances - Discounts
     Revenue,
+    /// Expense account.
+    ///
+    /// Has a positive (debit) balance.
+    ///
+    /// Cost of Goods Sold (COGS):
+    ///
+    /// Beginning Inventory
+    /// Purchases - raw materials or goods for resale
+    /// Direct Labor - wages for production workers
+    /// Manufacturing Overhead - factory utilities, rent, equipment
+    /// Ending Inventory (subtracted)
+    /// Cost of Goods Sold = Beginning Inventory + Purchases - Ending Inventory
+    ///
+    /// Operating Expenses:
+    /// Selling Expenses:
+    ///
+    /// Advertising and Marketing
+    /// Sales Commissions
+    /// Shipping and Delivery
+    /// Trade Shows and Promotion
+    ///
+    /// General & Administrative Expenses:
+    ///
+    /// Salaries and Wages - administrative staff
+    /// Rent - office space
+    /// Utilities - electricity, water, internet
+    /// Insurance - general liability, professional
+    /// Office Supplies
+    /// Professional Fees - legal, accounting, consulting
+    /// Depreciation - equipment, vehicles, buildings
+    /// Bad Debt Expense - uncollectible accounts receivable
+    /// Travel and Entertainment
+    /// Bank Fees
+    /// Software and Technology
+    ///
+    /// Non-Operating Expenses:
+    ///
+    /// Interest Expense - loan and credit card interest
+    /// Other Expenses - one-time or unusual costs
+    Expense,
 }
 
-/// Account
-#[derive(Serialize, Deserialize, RedbSerdeValue, RedbSerdeKey, Debug, Clone, Eq, PartialEq)]
+impl AccountType {
+    /// Is the account used in the balance sheet report.
+    ///
+    /// Total Assets = Total Liabilities + Total Equity
+    pub fn balance_sheet(&self) -> bool {
+        matches!(
+            self,
+            AccountType::Asset | AccountType::Equity | AccountType::Liability
+        )
+    }
+
+    /// Is the account used in the income statement report.
+    ///
+    /// Operating Income = Gross Profit - Operating Expenses
+    pub fn income_statement(&self) -> bool {
+        matches!(self, AccountType::Expense | AccountType::Revenue)
+    }
+
+    pub fn positive_balance(&self) -> bool {
+        matches!(self, AccountType::Asset | AccountType::Expense)
+    }
+}
+
+/// General ledger Account.
+#[derive(Serialize, Deserialize, RedbSerdeValue, Debug, Clone, Eq, PartialEq)]
 pub struct Account {
-    pub id: AccountId,
-    pub number: AccountNumber,
-    pub description: String,
-    pub account_type: AccountType,
+    id: AccountId,
+    number: AccountNumber,
+    description: String,
+    account_type: AccountType,
 }
 
 impl Account {
@@ -62,6 +164,22 @@ impl Account {
             description: description.into(),
             account_type,
         }
+    }
+
+    pub fn id(&self) -> AccountId {
+        self.id
+    }
+
+    pub fn number(&self) -> AccountNumber {
+        self.number
+    }
+
+    pub fn description(&self) -> &str {
+        &self.description
+    }
+
+    pub fn account_type(&self) -> &AccountType {
+        &self.account_type
     }
 }
 
@@ -91,15 +209,17 @@ impl PartialOrd for Account {
 
 ulid_id!(EntryId);
 
-/// Account entry.
+/// General ledger journal entry.
 #[derive(Serialize, Deserialize, RedbSerdeValue, Debug, Clone, Eq, PartialEq)]
 pub struct Entry {
     id: EntryId,
+    /// Ledger account id.
     account_id: AccountId,
+    /// Source transaction id.
     tx_id: TxId,
-    // invoice date and time
+    /// Effective date and time.
     date: DateTime<Utc>,
-    /// currency amount
+    /// Currency amount.
     amount: Decimal,
 }
 
@@ -128,25 +248,31 @@ pub trait Transaction {
     fn description(&self) -> String;
     fn offset_account_id(&self) -> AccountId;
     fn offset_amount(&self) -> Decimal;
+    /// A list of balanced entries for this transaction.
     fn entries(&self) -> Vec<Entry>;
 }
 
 #[cfg(test)]
 pub mod test {
     use super::AccountType::*;
-    use super::BalanceAccountType::*;
-    use super::IncomeAccountType::*;
     use super::*;
 
     #[test]
     fn test_ord_accounts() {
-        let acct1 = Account::new(5000, "Cost of Goods Sold", Balance(Liabilities));
-        let acct2 = Account::new(2000, "Accounts Payable (BTC)", Income(Revenue));
-        let acct3 = Account::new(1010, "Accounts Receivable (USD)", Balance(Assets));
-        let acct4 = Account::new(1000, "Cash (BTC)", Balance(Assets));
-        let mut accts = vec![acct1.clone(), acct2.clone(), acct3.clone(), acct4.clone()];
+        let acct1 = Account::new(5000, "Cost of Goods Sold", Expense);
+        let acct2 = Account::new(2000, "Accounts Payable", Liability);
+        let acct3 = Account::new(1030, "Accounts Receivable", Asset);
+        let acct4 = Account::new(1010, "Cash", Asset);
+        let acct5 = Account::new(1020, "Bitcoin", Asset);
+        let mut accts = vec![
+            acct1.clone(),
+            acct2.clone(),
+            acct3.clone(),
+            acct4.clone(),
+            acct5.clone(),
+        ];
         accts.sort();
         dbg!(&accts);
-        assert_eq!(accts, vec![acct4, acct3, acct1, acct2]);
+        assert_eq!(accts, vec![acct4, acct5, acct3, acct2, acct1]);
     }
 }

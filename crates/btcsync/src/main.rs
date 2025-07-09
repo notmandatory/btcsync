@@ -60,6 +60,9 @@ async fn main() {
     // TODO pre-validate only pubkeys are used in wallet and nostr configs?
     // load the config struct from the config file
     let config = Config::load(&config_file);
+    dbg!(&config);
+    // TODO load or update gl accounts
+
     let data_dir = &cli_opts.data_dir;
 
     // create the data directory if it doesn't exist

@@ -1,6 +1,7 @@
 // Copyright (c) 2025 BTCSync Contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+use crate::account::types::AccountType;
 use crate::cost_basis::types::CostBasisMethod;
 use crate::cost_basis::types::{CurrencyCode, ExchangeRateSource};
 use bdk_wallet::bitcoin::Network;
@@ -30,8 +31,8 @@ pub struct Config {
     /// Default fiat config
     default_fiat: Option<FiatConfig>,
 
-    /// Default account config
-    default_accounts: Option<AccountConfig>,
+    /// GL accounts config
+    gl_accounts: Vec<AccountConfig>,
 
     /// Specific bitcoin wallet configs
     wallets: HashMap<String, WalletConfig>,
@@ -78,17 +79,8 @@ impl Config {
         }
     }
 
-    pub fn account(&self, wallet_name: &str) -> &AccountConfig {
-        let default_accounts = self.default_accounts.as_ref();
-        if let Some(wallet_config) = self.wallets.get(wallet_name) {
-            if let Some(accounts_config) = &wallet_config.account_config {
-                accounts_config
-            } else {
-                default_accounts.expect("No wallet or default accounts config")
-            }
-        } else {
-            default_accounts.expect("No wallet or default accounts config")
-        }
+    pub fn gl_accounts(&self) -> Vec<AccountConfig> {
+        self.gl_accounts.clone()
     }
 
     pub fn wallets(&self) -> &HashMap<String, WalletConfig> {
@@ -130,23 +122,17 @@ pub struct FiatConfig {
     pub cost_basis: CostBasisMethod,
 }
 
-/// Account labels config.
+/// GL account config.
+///
+/// Used to create or update accounts from config file.
 #[derive(Debug, Deserialize, PartialOrd, Ord, PartialEq, Eq, Clone)]
 pub struct AccountConfig {
-    /// Bitcoin asset account label
-    pub bitcoin_label: String,
-    /// Accounts payable label
-    pub ap_label: String,
-    /// Accounts receivable label
-    pub ar_label: String,
-    /// Realized gain/loss label
-    pub realized_label: String,
-    /// Unrealized gain/loss label
-    pub unrealized_label: String,
-    /// Bitcoin on-chain fee label
-    pub onchain_fee_label: String,
-    /// Bitcoin broker exchange fee label
-    pub exchange_fee_label: String,
+    /// Account number
+    pub number: u32,
+    /// Account description
+    pub description: String,
+    /// Account type
+    pub account_type: AccountType,
 }
 
 /// Bitcoin wallet config, fiat currency and cost basis method and labels.
@@ -155,9 +141,9 @@ pub struct WalletConfig {
     /// Public key bitcoin wallet multi-path descriptor
     pub descriptor: ExtendedDescriptor,
     pub fiat_config: Option<FiatConfig>,
-    pub account_config: Option<AccountConfig>,
     pub required_signers: Vec<PublicKey>,
     pub optional_signers: Vec<PublicKey>,
+    pub gl_account_number: u32,
 }
 
 impl WalletConfig {
@@ -179,16 +165,5 @@ pub struct BankConfig {
     pub swift_bic_code: Option<String>,
     pub account_holder_name: String,
     pub account_number: String,
+    pub gl_account_number: u32,
 }
-
-// #[cfg(any(feature = "rpc"))]
-// /// Parse the proxy (user:password) argument from the cli input.
-// pub(crate) fn parse_rpc_auth(s: &str) -> Result<(String, String), String> {
-//     let parts: Vec<_> = s.split(':').collect();
-//     if parts.len() != 2 {
-//         return Err(format!("Invalid authentication method: {}", s));
-//     }
-//     let user = parts[0].to_string();
-//     let password = parts[1].to_string();
-//     Ok((user, password))
-// }

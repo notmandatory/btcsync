@@ -5,6 +5,7 @@ use crate::invoice::InvoiceId;
 use crate::ulid_id;
 use bdk_bitcoind_rpc::bitcoincore_rpc::bitcoin::{Amount, Psbt};
 use chrono::{DateTime, Utc};
+use redb_derive::RedbSerdeValue;
 use serde::{Deserialize, Serialize};
 
 ulid_id!(BtcPaymentId);
@@ -12,7 +13,7 @@ ulid_id!(BtcPaymentId);
 /// A bitcoin transaction that pays multiple vendor invoices due at the same time from a given
 /// bitcoin wallet. Each invoice has a bitcoin address to send payment to as specified by its
 /// payment method.
-#[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone, RedbSerdeValue)]
 pub struct BtcPayment {
     // BTC payment id
     id: BtcPaymentId,

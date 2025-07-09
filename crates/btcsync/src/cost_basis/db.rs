@@ -383,66 +383,6 @@ impl<'db> CostBasisDb<'db> {
     }
 }
 
-// impl Redb traits
-
-impl redb::Value for BtcBuy {
-    type SelfType<'a> = BtcBuy;
-    type AsBytes<'a> = Vec<u8>;
-
-    fn fixed_width() -> Option<usize> {
-        None
-    }
-
-    fn from_bytes<'a>(value_bytes: &'a [u8]) -> Self::SelfType<'a>
-    where
-        Self: 'a,
-    {
-        ciborium::from_reader(value_bytes).expect("Failed to deserialize value")
-    }
-
-    fn as_bytes<'a, 'b: 'a>(value: &'a Self::SelfType<'b>) -> Self::AsBytes<'a>
-    where
-        Self: 'b,
-    {
-        let mut serialized = Vec::<u8>::new();
-        ciborium::into_writer(value, &mut serialized).expect("Failed to serialize value");
-        serialized
-    }
-
-    fn type_name() -> redb::TypeName {
-        redb::TypeName::new(stringify!(BtcBuy))
-    }
-}
-
-impl redb::Value for BtcSell {
-    type SelfType<'a> = BtcSell;
-    type AsBytes<'a> = Vec<u8>;
-
-    fn fixed_width() -> Option<usize> {
-        None
-    }
-
-    fn from_bytes<'a>(value_bytes: &'a [u8]) -> Self::SelfType<'a>
-    where
-        Self: 'a,
-    {
-        ciborium::from_reader(value_bytes).expect("Failed to deserialize value")
-    }
-
-    fn as_bytes<'a, 'b: 'a>(value: &'a Self::SelfType<'b>) -> Self::AsBytes<'a>
-    where
-        Self: 'b,
-    {
-        let mut serialized = Vec::<u8>::new();
-        ciborium::into_writer(value, &mut serialized).expect("Failed to serialize value");
-        serialized
-    }
-
-    fn type_name() -> redb::TypeName {
-        redb::TypeName::new(stringify!(BtcSell))
-    }
-}
-
 #[cfg(test)]
 mod test {
     use super::*;
