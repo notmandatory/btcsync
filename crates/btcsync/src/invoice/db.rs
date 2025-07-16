@@ -1,24 +1,26 @@
 // Copyright (c) 2025 BTCSync Contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+use crate::contact::db::NPubBytes;
 use crate::invoice::types::{Invoice, InvoiceId};
 use bdk_wallet::bitcoin::Address;
+use nostr_sdk::PublicKey;
 use redb::{Database, ReadableTable, TableDefinition};
 
 // invoice ulid -> invoice
-const AP_INVOICE_ID_TABLE: TableDefinition<InvoiceId, Invoice> =
+const AP_INVOICE_ID_TABLE: TableDefinition<(NPubBytes, InvoiceId), Invoice> =
     TableDefinition::new("ap_invoice_id_table");
 
 // address -> seller, number
-const AP_INVOICE_BTC_ADDRESS_TABLE: TableDefinition<String, InvoiceId> =
+const AP_INVOICE_BTC_ADDRESS_TABLE: TableDefinition<String, (NPubBytes, InvoiceId)> =
     TableDefinition::new("ap_invoice_btc_address_table");
 
 // seller, number -> invoice
-const AR_INVOICE_ID_TABLE: TableDefinition<InvoiceId, Invoice> =
+const AR_INVOICE_ID_TABLE: TableDefinition<(NPubBytes, InvoiceId), Invoice> =
     TableDefinition::new("ar_invoice_id_table");
 
 // address -> seller, number
-const AR_INVOICE_BTC_ADDRESS_TABLE: TableDefinition<String, InvoiceId> =
+const AR_INVOICE_BTC_ADDRESS_TABLE: TableDefinition<String, (NPubBytes, InvoiceId)> =
     TableDefinition::new("ar_invoice_btc_address_table");
 
 pub(super) struct InvoiceDb<'db>(&'db Database);
@@ -49,20 +51,21 @@ impl<'db> InvoiceDb<'db> {
     fn insert_invoice(
         &self,
         invoice: &Invoice,
-        invoice_id_table: TableDefinition<InvoiceId, Invoice>,
-        invoice_btc_address_table: TableDefinition<String, InvoiceId>,
+        invoice_id_table: TableDefinition<(NPubBytes, InvoiceId), Invoice>,
+        invoice_btc_address_table: TableDefinition<String, (NPubBytes, InvoiceId)>,
     ) {
         let write_tx = self
             .0
             .begin_write()
             .expect("failed to begin write transaction");
         {
+            let seller_id = invoice.seller_npub();
             let invoice_id = invoice.id();
             let mut invoice_id_table = write_tx
                 .open_table(invoice_id_table)
                 .expect("failed to open invoice id table");
             let found = invoice_id_table
-                .insert(invoice_id, invoice)
+                .insert((seller_id.to_bytes(), invoice_id), invoice)
                 .expect("failed to insert new invoice")
                 .map(|i| i.value());
             let mut invoice_btc_address_table = write_tx
@@ -82,7 +85,7 @@ impl<'db> InvoiceDb<'db> {
             addresses.iter().cloned().for_each(|address| {
                 invoice_btc_address_table
                     // TODO check addresses match configured network
-                    .insert(&address.to_string(), invoice_id)
+                    .insert(&address.to_string(), (seller_id.to_bytes(), invoice_id))
                     .expect("failed to insert invoice btc address");
             });
         };
@@ -93,8 +96,9 @@ impl<'db> InvoiceDb<'db> {
 
     fn get_invoice(
         &self,
+        seller_npub: PublicKey,
         invoice_id: InvoiceId,
-        invoice_id_table: TableDefinition<InvoiceId, Invoice>,
+        invoice_id_table: TableDefinition<(NPubBytes, InvoiceId), Invoice>,
     ) -> Option<Invoice> {
         let read_tx = self
             .0
@@ -104,7 +108,7 @@ impl<'db> InvoiceDb<'db> {
             .open_table(invoice_id_table)
             .expect("failed to open invoice id table");
         invoice_id_table
-            .get(invoice_id)
+            .get((seller_npub.to_bytes(), invoice_id))
             .expect("failed to get invoice id")
             .map(|invoice| invoice.value())
     }
@@ -112,8 +116,8 @@ impl<'db> InvoiceDb<'db> {
     fn get_invoice_by_address(
         &self,
         address: &Address,
-        invoice_id_table: TableDefinition<InvoiceId, Invoice>,
-        invoice_btc_address_table: TableDefinition<String, InvoiceId>,
+        invoice_id_table: TableDefinition<(NPubBytes, InvoiceId), Invoice>,
+        invoice_btc_address_table: TableDefinition<String, (NPubBytes, InvoiceId)>,
     ) -> Option<Invoice> {
         let read_tx = self
             .0
@@ -141,7 +145,10 @@ impl<'db> InvoiceDb<'db> {
         self.insert_invoice(invoice, AP_INVOICE_ID_TABLE, AP_INVOICE_BTC_ADDRESS_TABLE);
     }
 
-    fn get_invoices(&self, invoice_id_table: TableDefinition<InvoiceId, Invoice>) -> Vec<Invoice> {
+    fn get_invoices(
+        &self,
+        invoice_id_table: TableDefinition<(NPubBytes, InvoiceId), Invoice>,
+    ) -> Vec<Invoice> {
         let read_tx = self
             .0
             .begin_read()
@@ -166,8 +173,8 @@ impl<'db> InvoiceDb<'db> {
         self.get_invoices(AR_INVOICE_ID_TABLE)
     }
 
-    pub fn get_ap_invoice(&self, invoice_id: InvoiceId) -> Option<Invoice> {
-        self.get_invoice(invoice_id, AP_INVOICE_ID_TABLE)
+    pub fn get_ap_invoice(&self, seller_npub: PublicKey, invoice_id: InvoiceId) -> Option<Invoice> {
+        self.get_invoice(seller_npub, invoice_id, AP_INVOICE_ID_TABLE)
     }
 
     pub fn get_ap_invoice_by_address(&self, address: &Address) -> Option<Invoice> {
@@ -178,8 +185,8 @@ impl<'db> InvoiceDb<'db> {
         self.insert_invoice(invoice, AR_INVOICE_ID_TABLE, AR_INVOICE_BTC_ADDRESS_TABLE);
     }
 
-    pub fn get_ar_invoice(&self, invoice_id: InvoiceId) -> Option<Invoice> {
-        self.get_invoice(invoice_id, AR_INVOICE_ID_TABLE)
+    pub fn get_ar_invoice(&self, seller_npub: PublicKey, invoice_id: InvoiceId) -> Option<Invoice> {
+        self.get_invoice(seller_npub, invoice_id, AR_INVOICE_ID_TABLE)
     }
 
     pub fn get_ar_invoice_by_address(&self, address: &Address) -> Option<Invoice> {
@@ -209,6 +216,7 @@ impl<'db> InvoiceDb<'db> {
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::catalog::types::CatalogItem;
     use crate::cost_basis::types::ExchangeRateSource::CoindeskDayOpen;
     use crate::invoice::types::{DueDate, InvoiceItem, PaymentMethod};
     use bdk_wallet::bitcoin::Address;
@@ -226,6 +234,9 @@ mod test {
             .to_path_buf();
         let db = Database::create(temp_db_file).expect("failed to create database");
         let invoice_db = InvoiceDb::new(&db);
+
+        let seller_keys = Keys::generate();
+        let buyer_keys = Keys::generate();
         let address = Address::from_str("tb1q2cafseyjlfmp4z6wj4klwuuxckwp7vddxyjeu4")
             .unwrap()
             .assume_checked();
@@ -234,15 +245,15 @@ mod test {
             address: address.clone(),
             source: CoindeskDayOpen,
         }];
-        let items = [InvoiceItem::new(
-            Decimal::new(200, 2),
+        let catalog_item = CatalogItem::new(
+            seller_keys.public_key,
+            "TEST-ITEM-01",
             "hours",
             Decimal::new(150000, 2),
             "Consulting",
-        )];
+        );
+        let items = [InvoiceItem::new(Decimal::new(200, 2), &catalog_item)];
 
-        let seller_keys = Keys::generate();
-        let buyer_keys = Keys::generate();
         let new_invoice = Invoice::new(
             seller_keys.public_key,
             buyer_keys.public_key,
@@ -264,6 +275,9 @@ mod test {
             .to_path_buf();
         let db = Database::create(temp_db_file).expect("failed to create database");
         let invoice_db = InvoiceDb::new(&db);
+
+        let seller_keys = Keys::generate();
+        let buyer_keys = Keys::generate();
         let payment_methods = [PaymentMethod::Bitcoin {
             percent: Decimal::new(100, 0),
             address: Address::from_str("tb1q2cafseyjlfmp4z6wj4klwuuxckwp7vddxyjeu4")
@@ -271,14 +285,15 @@ mod test {
                 .assume_checked(),
             source: CoindeskDayOpen,
         }];
-        let items = [InvoiceItem::new(
-            Decimal::new(200, 2),
+        let catalog_item = CatalogItem::new(
+            seller_keys.public_key,
+            "TEST-ITEM-01",
             "hours",
             Decimal::new(150000, 2),
             "Consulting",
-        )];
-        let seller_keys = Keys::generate();
-        let buyer_keys = Keys::generate();
+        );
+        let items = [InvoiceItem::new(Decimal::new(200, 2), &catalog_item)];
+
         let new_invoice = Invoice::new(
             seller_keys.public_key,
             buyer_keys.public_key,
@@ -291,13 +306,14 @@ mod test {
         dbg!(&new_invoice);
         dbg!(&new_invoice.total());
 
-        let get_invoice = invoice_db.get_ap_invoice(new_invoice.id());
+        let get_invoice = invoice_db.get_ap_invoice(seller_keys.public_key, new_invoice.id());
         dbg!(&get_invoice);
 
         let mut updated_invoice = new_invoice.clone();
         updated_invoice.set_memo("new updated memo.");
         invoice_db.insert_ap_invoice(&updated_invoice);
-        let get_updated_invoice = invoice_db.get_ap_invoice(new_invoice.id());
+        let get_updated_invoice =
+            invoice_db.get_ap_invoice(new_invoice.seller_npub(), new_invoice.id());
         dbg!(&get_updated_invoice);
         dbg!(&updated_invoice.due_date());
     }
@@ -310,6 +326,8 @@ mod test {
             .to_path_buf();
         let db = Database::create(temp_db_file).expect("failed to create database");
         let invoice_db = InvoiceDb::new(&db);
+        let seller_npub = Keys::generate();
+        let buyer_npub = Keys::generate();
         let payment_methods = [PaymentMethod::Bitcoin {
             percent: Decimal::new(100, 0),
             address: Address::from_str("tb1q2cafseyjlfmp4z6wj4klwuuxckwp7vddxyjeu4")
@@ -317,17 +335,18 @@ mod test {
                 .assume_checked(),
             source: CoindeskDayOpen,
         }];
-        let items = [InvoiceItem::new(
-            Decimal::new(200, 2),
+        let catalog_item = CatalogItem::new(
+            seller_npub.public_key,
+            "TEST-ITEM-01",
             "hours",
             Decimal::new(150000, 2),
             "Consulting",
-        )];
-        let seller_keys = Keys::generate();
-        let buyer_keys = Keys::generate();
+        );
+        let items = [InvoiceItem::new(Decimal::new(200, 2), &catalog_item)];
+
         let new_invoice = Invoice::new(
-            seller_keys.public_key,
-            buyer_keys.public_key,
+            seller_npub.public_key,
+            buyer_npub.public_key,
             Utc::now(),
             DueDate::NetDays(10),
             payment_methods.into(),
@@ -335,7 +354,7 @@ mod test {
         );
         invoice_db.insert_ap_invoice(&new_invoice);
         dbg!(&new_invoice);
-        let get_invoice = invoice_db.get_ap_invoice(new_invoice.id());
+        let get_invoice = invoice_db.get_ap_invoice(new_invoice.seller_npub(), new_invoice.id());
         dbg!(&get_invoice);
     }
 }

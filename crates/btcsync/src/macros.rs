@@ -27,6 +27,14 @@ macro_rules! ulid_id {
             pub fn from_datetime(date_time: chrono::DateTime<chrono::Utc>) -> Self {
                 Self(ulid::Ulid::from_datetime(date_time.into()))
             }
+
+            pub fn min() -> Self {
+                Self(ulid::Ulid(u128::MIN))
+            }
+
+            pub fn max() -> Self {
+                Self(ulid::Ulid(u128::MAX))
+            }
         }
 
         impl std::fmt::Display for $type_name {

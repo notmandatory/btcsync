@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use nostr_sdk::{PublicKey, ToBech32};
+use redb_derive::RedbSerdeValue;
 use serde::{Deserialize, Serialize};
 use std::fmt::{Display, Formatter};
 
-#[derive(Serialize, Deserialize, Debug, PartialOrd, Ord, PartialEq, Eq, Clone)]
+#[derive(Serialize, Deserialize, RedbSerdeValue, Debug, PartialOrd, Ord, PartialEq, Eq, Clone)]
 pub struct Contact {
     /// Nostr public key.
     npub: PublicKey,
@@ -15,7 +16,7 @@ pub struct Contact {
     nostr_nip05: Option<String>,
     /// Nostr relays.
     relays: Vec<String>,
-    /// Physical addresses, eg. general, billing, shipping, etc.
+    /// Physical addresses, e.g. general, billing, shipping, etc.
     addresses: Vec<(ContactPurpose, String)>,
     /// App ids, eg. phone, email, signal, etc.
     app_ids: Vec<(ContactApp, ContactPurpose, String)>,
@@ -54,7 +55,7 @@ impl Contact {
         } else if self.nostr_nip05.is_some() {
             self.nostr_nip05.as_ref().unwrap().to_string()
         } else {
-            self.npub
+            self.npub()
                 .to_bech32()
                 .expect("unable to convert npub to bech32")
         }
@@ -74,16 +75,6 @@ impl Contact {
 
     pub fn remove_relays(&mut self, relays: Vec<String>) {
         self.relays.retain(|r| !relays.contains(r));
-    }
-
-    pub fn summary(&self) {
-        println!(
-            "{}, Name: {}",
-            self.npub
-                .to_bech32()
-                .expect("could not convert npub to bech32"),
-            self.name(),
-        )
     }
 }
 

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use crate::account::types::{Account, AccountId, AccountNumber, Entry, EntryId};
-use redb::{Database, MultimapTableDefinition, TableDefinition};
+use redb::{Database, MultimapTableDefinition, ReadableTable, TableDefinition};
 
 const ACCOUNT_ID_TABLE: TableDefinition<AccountId, Account> =
     TableDefinition::new("account_id_table");
@@ -10,10 +10,10 @@ const ACCOUNT_ID_TABLE: TableDefinition<AccountId, Account> =
 const ACCOUNT_NUMBER_TABLE: TableDefinition<AccountNumber, AccountId> =
     TableDefinition::new("account_number_table");
 
-const ACCOUNT_ENTRY_TABLE: MultimapTableDefinition<AccountId, EntryId> =
-    MultimapTableDefinition::new("account_entry_table");
-
 const ENTRY_ID_TABLE: TableDefinition<EntryId, Entry> = TableDefinition::new("entry_id_table");
+
+const ENTRY_ACCOUNT_TABLE: MultimapTableDefinition<AccountId, EntryId> =
+    MultimapTableDefinition::new("entry_account_table");
 
 pub(super) struct AccountDb<'db>(&'db Database);
 
@@ -26,7 +26,10 @@ impl<'db> AccountDb<'db> {
                 .open_table(ACCOUNT_ID_TABLE)
                 .expect("failed to open account id table for write");
             write_tx
-                .open_multimap_table(ACCOUNT_ENTRY_TABLE)
+                .open_table(ACCOUNT_NUMBER_TABLE)
+                .expect("failed to open account number table for write");
+            write_tx
+                .open_multimap_table(ENTRY_ACCOUNT_TABLE)
                 .expect("failed to open account entry table for write");
             write_tx
                 .open_table(ENTRY_ID_TABLE)
@@ -37,7 +40,7 @@ impl<'db> AccountDb<'db> {
     }
 
     // insert new or update existing account
-    fn insert_account(&self, account: &Account) {
+    pub fn insert_account(&self, account: &Account) {
         let write_tx = self
             .0
             .begin_write()
@@ -71,7 +74,7 @@ impl<'db> AccountDb<'db> {
             .expect("failed to commit new invoice transaction");
     }
 
-    fn get_account(&self, account_id: AccountId) -> Option<Account> {
+    pub fn get_account(&self, account_id: AccountId) -> Option<Account> {
         let read_tx = self
             .0
             .begin_read()
@@ -85,7 +88,7 @@ impl<'db> AccountDb<'db> {
             .map(|invoice| invoice.value())
     }
 
-    fn get_account_by_number(&self, number: &AccountNumber) -> Option<Account> {
+    pub fn get_account_by_number(&self, number: &AccountNumber) -> Option<Account> {
         let read_tx = self
             .0
             .begin_read()
@@ -106,5 +109,97 @@ impl<'db> AccountDb<'db> {
                 .expect("failed to get invoice id")
                 .map(|account| account.value())
         })
+    }
+
+    pub fn get_accounts(&self) -> Vec<Account> {
+        let read_tx = self
+            .0
+            .begin_read()
+            .expect("failed to begin read transaction");
+        let account_id_table = read_tx
+            .open_table(ACCOUNT_ID_TABLE)
+            .expect("failed to open account id table");
+        let mut accounts = account_id_table
+            .iter()
+            .expect("failed to get account range")
+            .map(|a| a.expect("failed to get account").1.value())
+            .collect::<Vec<_>>();
+        accounts.sort_by_key(|a| a.number());
+        accounts
+    }
+
+    // insert new entry, fail if entry already exists
+    pub fn insert_entry(&self, entry: &Entry) {
+        let write_tx = self
+            .0
+            .begin_write()
+            .expect("failed to begin write transaction");
+        {
+            let entry_id = entry.id();
+            let mut entry_id_table = write_tx
+                .open_table(ENTRY_ID_TABLE)
+                .expect("failed to open entry id table");
+            let mut entry_account_table = write_tx
+                .open_multimap_table(ENTRY_ACCOUNT_TABLE)
+                .expect("failed to open entry account table");
+            let found = entry_id_table
+                .insert(entry_id, entry)
+                .expect("failed to insert entry")
+                .map(|e| e.value());
+            assert!(
+                found.is_none(),
+                "entry already exists and can not be changed"
+            );
+            // insert entry reference tables
+            let found = entry_account_table
+                .insert(entry.account_id(), entry.id())
+                .expect("failed to insert account id -> entry id");
+            assert!(!found, "account id -> entry id should not already exist");
+        };
+        write_tx
+            .commit()
+            .expect("failed to commit new entry transaction");
+    }
+
+    // TODO should take a date range
+    pub fn get_entries(&self) -> Vec<Entry> {
+        let read_tx = self
+            .0
+            .begin_read()
+            .expect("failed to begin read transaction");
+        let entry_id_table = read_tx
+            .open_table(ENTRY_ID_TABLE)
+            .expect("failed to open entry id table");
+        entry_id_table
+            .iter()
+            .expect("failed to get entry range")
+            .map(|a| a.expect("failed to get entry").1.value())
+            .collect::<Vec<_>>()
+    }
+
+    // TODO should take a date range
+    pub fn get_account_entries(&self, account_id: AccountId) -> Vec<Entry> {
+        let read_tx = self
+            .0
+            .begin_read()
+            .expect("failed to begin read transaction");
+        let entry_id_table = read_tx
+            .open_table(ENTRY_ID_TABLE)
+            .expect("failed to open entry id table");
+        let entry_account_table = read_tx
+            .open_multimap_table(ENTRY_ACCOUNT_TABLE)
+            .expect("failed to open entry account table");
+        entry_account_table
+            .get(account_id)
+            .expect("failed to get account entries")
+            .map(|e| e.expect("failed to get entry").value())
+            .map(|e| {
+                entry_id_table
+                    .get(e)
+                    .expect("failed to get entry id")
+                    .expect("entry id should exist")
+                    .value()
+            })
+            .collect::<Vec<_>>()
     }
 }

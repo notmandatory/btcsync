@@ -1,6 +1,7 @@
 // Copyright (c) 2025 BTCSync Contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+use crate::catalog::types::CatalogItem;
 use crate::config::BankConfig;
 use crate::cost_basis::types::ExchangeRateSource;
 use crate::ulid_id;
@@ -28,9 +29,9 @@ pub struct Invoice {
     // status
     status: Status,
     // the entity selling goods or services
-    seller: PublicKey,
+    seller_npub: PublicKey,
     // the entity buying goods or services
-    buyer: PublicKey,
+    buyer_npub: PublicKey,
     // buyer's po number
     po_number: Option<String>,
     // memo to the buyer
@@ -59,7 +60,7 @@ pub enum Status {
     BtcConfirming,
     // btc payment confirmed with 6 or more confirmations
     BtcConfirmed,
-    // seller voided and re-sent to buyer
+    // seller voided
     Void,
 }
 
@@ -73,8 +74,8 @@ pub enum DueDate {
 
 impl Invoice {
     pub fn new(
-        seller: PublicKey,
-        buyer: PublicKey,
+        seller_npub: PublicKey,
+        buyer_npub: PublicKey,
         date: DateTime<Utc>,
         due_date: DueDate,
         payment_methods: Vec<PaymentMethod>,
@@ -83,8 +84,8 @@ impl Invoice {
         Invoice {
             id: InvoiceId::new(),
             status: Status::New,
-            seller,
-            buyer,
+            seller_npub,
+            buyer_npub,
             po_number: None,
             memo: None,
             date,
@@ -142,12 +143,12 @@ impl Invoice {
         self.memo = Some(memo.into());
     }
 
-    pub fn seller(&self) -> PublicKey {
-        self.seller
+    pub fn seller_npub(&self) -> PublicKey {
+        self.seller_npub
     }
 
-    pub fn buyer(&self) -> PublicKey {
-        self.buyer
+    pub fn buyer_npub(&self) -> PublicKey {
+        self.buyer_npub
     }
 
     pub fn addresses(&self) -> Vec<Address> {
@@ -177,7 +178,10 @@ impl Invoice {
     }
 
     pub fn total(&self) -> Decimal {
-        self.items.iter().map(|i| i.unit_price * i.quantity).sum()
+        self.items
+            .iter()
+            .map(|i| i.catalog_item.unit_price() * i.quantity)
+            .sum()
     }
 
     pub fn payment_method_total(&self) -> Vec<PaymentMethod> {
@@ -217,27 +221,30 @@ where
     Ok(address_checked)
 }
 
+/// Invoice item
+///
+/// All values except quantity are copied from the latest catalog item.
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]
 pub struct InvoiceItem {
+    /// quantity of items
     quantity: Decimal,
-    units: String,
-    // price in base currency
-    unit_price: Decimal,
-    description: String,
+    /// copy of current catalog item
+    catalog_item: CatalogItem,
 }
 
 impl InvoiceItem {
-    pub fn new<S: Into<String>>(
-        quantity: Decimal,
-        units: S,
-        unit_price: Decimal,
-        description: S,
-    ) -> Self {
+    pub fn new(quantity: Decimal, catalog_item: &CatalogItem) -> Self {
         InvoiceItem {
             quantity,
-            units: units.into(),
-            unit_price,
-            description: description.into(),
+            catalog_item: catalog_item.clone(),
         }
+    }
+
+    pub fn quantity(&self) -> Decimal {
+        self.quantity
+    }
+
+    pub fn catalog_item(&self) -> &CatalogItem {
+        &self.catalog_item
     }
 }

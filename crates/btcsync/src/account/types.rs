@@ -1,11 +1,10 @@
-use crate::invoice::types::InvoiceId;
-use crate::payment::types::BtcPaymentId;
 use crate::ulid_id;
 use chrono::{DateTime, Utc};
 use redb_derive::RedbSerdeValue;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
+use std::fmt::Display;
 
 ulid_id!(AccountId);
 
@@ -22,7 +21,7 @@ pub enum AccountType {
     ///
     /// Current Assets (converted to cash within 1 year):
     ///
-    /// Cash and Cash Equivalents - checking accounts, savings, money market accounts
+    /// Cash and Cash Equivalents - checking accounts, savings, money market accounts.
     /// Accounts Receivable - money owed by customers
     /// Inventory - goods for sale or raw materials
     /// Prepaid Expenses - insurance, rent, or other expenses paid in advance
@@ -108,7 +107,7 @@ pub enum AccountType {
     /// Office Supplies
     /// Professional Fees - legal, accounting, consulting
     /// Depreciation - equipment, vehicles, buildings
-    /// Bad Debt Expense - uncollectible accounts receivable
+    /// Bad Debt Expense - uncollected accounts receivable
     /// Travel and Entertainment
     /// Bank Fees
     /// Software and Technology
@@ -118,6 +117,12 @@ pub enum AccountType {
     /// Interest Expense - loan and credit card interest
     /// Other Expenses - one-time or unusual costs
     Expense,
+}
+
+impl Display for AccountType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", format!("{:?}", self))
+    }
 }
 
 impl AccountType {
@@ -215,42 +220,48 @@ pub struct Entry {
     id: EntryId,
     /// Ledger account id.
     account_id: AccountId,
-    /// Source transaction id.
-    tx_id: TxId,
     /// Effective date and time.
     date: DateTime<Utc>,
     /// Currency amount.
     amount: Decimal,
 }
 
-#[derive(Serialize, Deserialize, RedbSerdeValue, Debug, Clone, Eq, PartialEq)]
-pub enum TxId {
-    ApInvoice(InvoiceId),
-    ArInvoice(InvoiceId),
-    BtcPayment(BtcPaymentId),
-}
-
 impl Entry {
-    pub fn new(account_id: AccountId, tx_id: TxId, date: DateTime<Utc>, amount: Decimal) -> Self {
+    pub fn new(account_id: AccountId, date: DateTime<Utc>, amount: Decimal) -> Self {
         Entry {
             id: EntryId::new(),
             account_id,
-            tx_id,
             date,
             amount,
         }
     }
+
+    pub fn id(&self) -> EntryId {
+        self.id
+    }
+
+    pub fn account_id(&self) -> AccountId {
+        self.account_id
+    }
+
+    pub fn date(&self) -> DateTime<Utc> {
+        self.date
+    }
+
+    pub fn amount(&self) -> Decimal {
+        self.amount
+    }
 }
 
-pub trait Transaction {
-    /// effective date and time of the transaction
-    fn date(&self) -> DateTime<Utc>;
-    fn description(&self) -> String;
-    fn offset_account_id(&self) -> AccountId;
-    fn offset_amount(&self) -> Decimal;
-    /// A list of balanced entries for this transaction.
-    fn entries(&self) -> Vec<Entry>;
-}
+// pub trait Transaction {
+//     /// effective date and time of the transaction
+//     fn date(&self) -> DateTime<Utc>;
+//     fn description(&self) -> String;
+//     fn offset_account_id(&self) -> AccountId;
+//     fn offset_amount(&self) -> Decimal;
+//     /// A list of balanced entries for this transaction.
+//     fn entries(&self) -> Vec<Entry>;
+// }
 
 #[cfg(test)]
 pub mod test {
@@ -264,15 +275,15 @@ pub mod test {
         let acct3 = Account::new(1030, "Accounts Receivable", Asset);
         let acct4 = Account::new(1010, "Cash", Asset);
         let acct5 = Account::new(1020, "Bitcoin", Asset);
-        let mut accts = vec![
+        let mut accounts = vec![
             acct1.clone(),
             acct2.clone(),
             acct3.clone(),
             acct4.clone(),
             acct5.clone(),
         ];
-        accts.sort();
-        dbg!(&accts);
-        assert_eq!(accts, vec![acct4, acct5, acct3, acct2, acct1]);
+        accounts.sort();
+        dbg!(&accounts);
+        assert_eq!(accounts, vec![acct4, acct5, acct3, acct2, acct1]);
     }
 }

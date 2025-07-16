@@ -1,5 +1,45 @@
 // Copyright (c) 2025 BTCSync Contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+use crate::account::db::AccountDb;
+use crate::account::types::{Account, AccountId, AccountNumber, Entry};
+use redb::Database;
+
 mod db;
 pub mod types;
+
+pub(super) struct AccountService<'db>(AccountDb<'db>);
+
+impl<'db> AccountService<'db> {
+    pub fn new(db: &'db Database) -> Self {
+        AccountService(AccountDb::new(db))
+    }
+
+    pub fn insert_account(&self, account: &Account) {
+        self.0.insert_account(account)
+    }
+
+    pub fn get_account(&self, account_id: AccountId) -> Option<Account> {
+        self.0.get_account(account_id)
+    }
+
+    pub fn get_account_by_number(&self, number: &AccountNumber) -> Option<Account> {
+        self.0.get_account_by_number(number)
+    }
+
+    pub fn get_accounts(&self) -> Vec<Account> {
+        self.0.get_accounts()
+    }
+
+    pub fn insert_entry(&self, entry: &Entry) {
+        self.0.insert_entry(entry)
+    }
+
+    pub fn get_entries(&self) -> Vec<Entry> {
+        self.0.get_entries()
+    }
+
+    pub fn get_account_entries(&self, account_id: AccountId) -> Vec<Entry> {
+        self.0.get_account_entries(account_id)
+    }
+}

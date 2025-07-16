@@ -1,6 +1,7 @@
 // Copyright (c) 2025 BTCSync Contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+use crate::catalog::types::CatalogItem;
 use crate::config::{BankConfig, Config};
 use crate::contact::ContactService;
 use crate::contact::types::{Contact, ContactName};
@@ -50,6 +51,9 @@ pub struct CliOpts {
 #[derive(Debug, Subcommand, Clone, PartialEq)]
 #[command(rename_all = "snake")]
 pub enum CliSubCommand {
+    /// Account sub-commands
+    #[command(subcommand)]
+    Account(AccountSubCommand),
     /// Contact sub-commands
     #[command(subcommand)]
     Contact(ContactSubCommand),
@@ -62,6 +66,18 @@ pub enum CliSubCommand {
     /// Wallet sub-commands
     #[command(subcommand)]
     Wallet(WalletSubCommand),
+}
+
+/// Contact sub-commands.
+#[derive(Debug, Subcommand, Clone, PartialEq)]
+#[command(rename_all = "snake")]
+pub enum AccountSubCommand {
+    /// Get details for an account
+    Details,
+    /// Add a new account
+    Add,
+    /// Get summary list of accounts
+    List,
 }
 
 /// Contact sub-commands.
@@ -293,12 +309,31 @@ where
     methods
 }
 
-pub fn invoice_item_input() -> InvoiceItem {
+pub fn catalog_item_input(catalog_items: &Vec<CatalogItem>) -> &CatalogItem {
+    let items = catalog_items
+        .iter()
+        .map(|i| {
+            format!(
+                "{}: {} @ {} {}",
+                i.number(),
+                i.description(),
+                i.unit_price(),
+                i.units()
+            )
+        })
+        .collect::<Vec<_>>();
+    let item = Select::with_theme(&ColorfulTheme::default())
+        .with_prompt("select item")
+        .items(items.as_slice())
+        .default(0)
+        .interact()
+        .expect("invalid input due date");
+    catalog_items.get(item).expect("invalid item")
+}
+
+pub fn invoice_item_input(catalog_item: &CatalogItem) -> InvoiceItem {
     let quantity = decimal_input("Quantity", Decimal::from_f32(1.0).unwrap(), None);
-    let units = string_input("Units");
-    let unit_price = decimal_input("Unit Price", Decimal::from_f32(1.0).unwrap(), None);
-    let description = string_input("Description");
-    InvoiceItem::new(quantity, units, unit_price, description)
+    InvoiceItem::new(quantity, catalog_item)
 }
 
 pub fn bank_input(config: &Config) -> BankConfig {
@@ -336,6 +371,7 @@ pub fn wallet_address_input(
 pub fn ap_invoice_input<AF, BF>(
     identities: Vec<Contact>,
     contacts: Vec<Contact>,
+    catalog_items: Vec<CatalogItem>,
     bank_config_fn: BF,
     new_address_fn: AF,
 ) -> Invoice
@@ -349,12 +385,16 @@ where
     let due_date = due_date_input("Due Date");
 
     let mut items = Vec::new();
-    while Confirm::with_theme(&ColorfulTheme::default())
-        .with_prompt("Add Item?")
-        .interact()
-        .unwrap()
-    {
-        items.insert(0, invoice_item_input());
+    loop {
+        let catalog_item = catalog_item_input(&catalog_items);
+        items.insert(0, invoice_item_input(catalog_item));
+        if !Confirm::with_theme(&ColorfulTheme::default())
+            .with_prompt("Add new item?")
+            .interact()
+            .unwrap()
+        {
+            break;
+        }
     }
 
     let payment_methods = payment_methods_input("Payment Methods", new_address_fn, bank_config_fn);
@@ -420,7 +460,7 @@ pub fn select_invoices_input(
         .into_iter()
         .map(|inv| {
             let buyer = contact_service
-                .get_contact(&inv.buyer())
+                .get_contact(&inv.buyer_npub())
                 .expect("invalid buyer");
             InvoiceSummary((inv, buyer.name()))
         })

@@ -3,19 +3,24 @@
 
 use super::types::Contact;
 use super::{decrypt_nsec, encrypt_nsec};
+use crate::account::types::AccountId;
 use nostr_sdk::SecretKey;
 use nostr_sdk::{Event, EventId, PublicKey};
-use redb::{Database, ReadableTable, TableDefinition, Value};
+use redb::{Database, MultimapTableDefinition, ReadableTable, TableDefinition, WriteTransaction};
+use redb_derive::RedbSerdeValue;
 use serde::{Deserialize, Serialize};
 
 pub type NPubBytes = [u8; 32];
 type NSecEncryptedBytes = Vec<u8>;
 
-const IDENTITY_NSEC_NPUB_TABLE: TableDefinition<NPubBytes, NSecEncryptedBytes> =
-    TableDefinition::new("identity_nsec_npub_table");
+const IDENTITY_NPUB_NSEC_TABLE: TableDefinition<NPubBytes, NSecEncryptedBytes> =
+    TableDefinition::new("identity_npub_nsec_table");
 
 const CONTACT_NPUB_TABLE: TableDefinition<NPubBytes, Contact> =
     TableDefinition::new("contact_npub_table");
+
+const CONTACT_ACCOUNTS_TABLE: MultimapTableDefinition<NPubBytes, AccountId> =
+    MultimapTableDefinition::new("contact_accounts_table");
 
 // nostr event id -> event
 const NOSTR_EVENT_ID_TABLE: TableDefinition<[u8; 32], EventValue> =
@@ -29,7 +34,7 @@ impl<'db> ContactDb<'db> {
         let write_tx = db.begin_write().expect("failed to begin write transaction");
         {
             write_tx
-                .open_table(IDENTITY_NSEC_NPUB_TABLE)
+                .open_table(IDENTITY_NPUB_NSEC_TABLE)
                 .expect("failed to open identities nsec npub table");
             write_tx
                 .open_table(CONTACT_NPUB_TABLE)
@@ -47,15 +52,17 @@ impl<'db> ContactDb<'db> {
             .0
             .begin_write()
             .expect("failed to create write transaction");
-        {
-            let mut contact_table = write_tx
-                .open_table(CONTACT_NPUB_TABLE)
-                .expect("failed to open contact npub table");
-            contact_table
-                .insert(&contact.npub().to_bytes(), contact)
-                .expect("failed to insert contact into contact table");
-        }
+        self.insert_contact_with_tx(&write_tx, contact);
         write_tx.commit().expect("failed to commit transaction");
+    }
+
+    fn insert_contact_with_tx(&self, write_tx: &WriteTransaction, contact: &Contact) {
+        let mut contact_table = write_tx
+            .open_table(CONTACT_NPUB_TABLE)
+            .expect("failed to open contact npub table");
+        let _found_contact = contact_table
+            .insert(&contact.npub().to_bytes(), contact)
+            .expect("failed to insert contact into contact table");
     }
 
     pub fn insert_identity(&self, nsec: &SecretKey, password: &str, contact: &Contact) {
@@ -65,21 +72,14 @@ impl<'db> ContactDb<'db> {
             .expect("failed to create write transaction");
         {
             let mut identity_table = write_tx
-                .open_table(IDENTITY_NSEC_NPUB_TABLE)
+                .open_table(IDENTITY_NPUB_NSEC_TABLE)
                 .expect("failed to open identities nsec npub table");
-
             let enc_nsec = encrypt_nsec(nsec, password);
             identity_table
                 .insert(&contact.npub().to_bytes(), &enc_nsec)
                 .expect("failed to insert identity into identity table");
-
-            let mut contact_table = write_tx
-                .open_table(CONTACT_NPUB_TABLE)
-                .expect("failed to open contact npub table");
-            contact_table
-                .insert(&contact.npub().to_bytes(), contact)
-                .expect("failed to insert contact into contact table");
         }
+        self.insert_contact_with_tx(&write_tx, contact);
         write_tx.commit().expect("failed to commit transaction");
     }
 
@@ -89,7 +89,7 @@ impl<'db> ContactDb<'db> {
             .begin_read()
             .expect("failed to create read transaction");
         let identity_table = read_tx
-            .open_table(IDENTITY_NSEC_NPUB_TABLE)
+            .open_table(IDENTITY_NPUB_NSEC_TABLE)
             .expect("failed to open identities nsec npub table");
         let contacts_table = read_tx
             .open_table(CONTACT_NPUB_TABLE)
@@ -114,7 +114,7 @@ impl<'db> ContactDb<'db> {
             .begin_read()
             .expect("failed to create read transaction");
         let identity_table = read_tx
-            .open_table(IDENTITY_NSEC_NPUB_TABLE)
+            .open_table(IDENTITY_NPUB_NSEC_TABLE)
             .expect("failed to open identities nsec npub table");
 
         identity_table
@@ -129,7 +129,6 @@ impl<'db> ContactDb<'db> {
             .0
             .begin_read()
             .expect("failed to create read transaction");
-
         let contacts_table = read_tx
             .open_table(CONTACT_NPUB_TABLE)
             .expect("failed to open contact npub table");
@@ -198,63 +197,5 @@ impl<'db> ContactDb<'db> {
     }
 }
 
-impl Value for Contact {
-    type SelfType<'a> = Contact;
-    type AsBytes<'a> = Vec<u8>;
-
-    fn fixed_width() -> Option<usize> {
-        None
-    }
-
-    fn from_bytes<'a>(value_bytes: &'a [u8]) -> Self::SelfType<'a>
-    where
-        Self: 'a,
-    {
-        ciborium::from_reader(value_bytes).expect("Failed to deserialize value")
-    }
-
-    fn as_bytes<'a, 'b: 'a>(value: &'a Self::SelfType<'b>) -> Self::AsBytes<'a>
-    where
-        Self: 'b,
-    {
-        let mut serialized = Vec::<u8>::new();
-        ciborium::into_writer(value, &mut serialized).expect("Failed to serialize value");
-        serialized
-    }
-
-    fn type_name() -> redb::TypeName {
-        redb::TypeName::new(stringify!(Contact))
-    }
-}
-
-#[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]
+#[derive(Debug, Serialize, Deserialize, RedbSerdeValue, PartialEq, Eq, Clone)]
 struct EventValue(Event);
-
-impl Value for EventValue {
-    type SelfType<'a> = EventValue;
-    type AsBytes<'a> = Vec<u8>;
-
-    fn fixed_width() -> Option<usize> {
-        None
-    }
-
-    fn from_bytes<'a>(value_bytes: &'a [u8]) -> Self::SelfType<'a>
-    where
-        Self: 'a,
-    {
-        ciborium::from_reader(value_bytes).expect("Failed to deserialize value")
-    }
-
-    fn as_bytes<'a, 'b: 'a>(value: &'a Self::SelfType<'b>) -> Self::AsBytes<'a>
-    where
-        Self: 'b,
-    {
-        let mut serialized = Vec::<u8>::new();
-        ciborium::into_writer(value, &mut serialized).expect("Failed to serialize value");
-        serialized
-    }
-
-    fn type_name() -> redb::TypeName {
-        redb::TypeName::new(stringify!(EventValue))
-    }
-}

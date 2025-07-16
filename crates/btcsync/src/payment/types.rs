@@ -5,6 +5,7 @@ use crate::invoice::InvoiceId;
 use crate::ulid_id;
 use bdk_bitcoind_rpc::bitcoincore_rpc::bitcoin::{Amount, Psbt};
 use chrono::{DateTime, Utc};
+use nostr_sdk::PublicKey;
 use redb_derive::RedbSerdeValue;
 use serde::{Deserialize, Serialize};
 
@@ -25,8 +26,8 @@ pub struct BtcPayment {
     date: DateTime<Utc>,
     // partially or fully signed transaction
     psbt: Psbt,
-    // ids for ap invoices being paid
-    ap_invoice_ids: Vec<InvoiceId>,
+    // seller and invoice ids for ap invoices being paid
+    ap_invoice_ids: Vec<(PublicKey, InvoiceId)>,
 }
 
 impl BtcPayment {
@@ -34,7 +35,7 @@ impl BtcPayment {
         wallet_name: String,
         date: DateTime<Utc>,
         psbt: Psbt,
-        ap_invoice_ids: Vec<InvoiceId>,
+        ap_invoice_ids: Vec<(PublicKey, InvoiceId)>,
     ) -> BtcPayment {
         BtcPayment {
             id: BtcPaymentId::new(),
@@ -66,7 +67,7 @@ impl BtcPayment {
         &self.psbt
     }
 
-    pub fn ap_invoice_ids(&self) -> &Vec<InvoiceId> {
+    pub fn ap_invoice_ids(&self) -> &Vec<(PublicKey, InvoiceId)> {
         &self.ap_invoice_ids
     }
 

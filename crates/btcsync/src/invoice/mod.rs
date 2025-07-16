@@ -4,6 +4,9 @@
 mod db;
 pub mod types;
 
+use crate::account::AccountService;
+use crate::account::types::AccountType;
+use crate::catalog::CatalogService;
 use crate::contact::ContactService;
 use crate::contact::types::Contact;
 pub use crate::invoice::types::{Invoice, InvoiceId};
@@ -18,14 +21,18 @@ use types::Status::Sent;
 
 pub(super) struct InvoiceService<'db> {
     db: InvoiceDb<'db>,
+    account_service: AccountService<'db>,
     contact_service: ContactService<'db>,
+    catalog_service: CatalogService<'db>,
 }
 
 impl<'db> InvoiceService<'db> {
     pub fn new(db: &'db Database) -> Self {
         InvoiceService {
             db: InvoiceDb::new(db),
+            account_service: AccountService::new(db),
             contact_service: ContactService::new(db),
+            catalog_service: CatalogService::new(db),
         }
     }
 
@@ -45,8 +52,12 @@ impl<'db> InvoiceService<'db> {
         self.db.get_ap_invoices()
     }
 
-    pub fn get_ap_invoice<S: Into<String>>(&self, invoice_id: InvoiceId) -> Option<Invoice> {
-        self.db.get_ap_invoice(invoice_id)
+    pub fn get_ap_invoice<S: Into<String>>(
+        &self,
+        seller_npub: PublicKey,
+        invoice_id: InvoiceId,
+    ) -> Option<Invoice> {
+        self.db.get_ap_invoice(seller_npub, invoice_id)
     }
 
     pub fn get_ap_invoice_by_address(&self, address: &Address) -> Option<Invoice> {
@@ -65,16 +76,16 @@ impl<'db> InvoiceService<'db> {
             HashMap::new(),
             |mut acc: HashMap<PublicKey, Vec<Invoice>>, mut invoice| {
                 invoice.set_status(Sent);
-                acc.entry(invoice.buyer()).or_default().push(invoice);
+                acc.entry(invoice.buyer_npub()).or_default().push(invoice);
                 acc
             },
         );
         // send groups of invoices from seller to buyer
-        for (buyer, ar_invoices) in grouped_invoices {
+        for (buyer_id, ar_invoices) in grouped_invoices {
             let invoice_tags: Vec<String> = ar_invoices
                 .iter()
                 .map(|invoice| {
-                    assert_eq!(invoice.seller(), id.npub());
+                    assert_eq!(invoice.seller_npub(), id.npub());
                     format!(
                         "{}:{}",
                         id.npub().to_bech32().expect("failed to convert to bech32"),
@@ -90,8 +101,13 @@ impl<'db> InvoiceService<'db> {
                 nostr_sdk::Tag::custom(nostr_sdk::TagKind::Custom("invoices".into()), invoice_tags),
             ];
             let json_seller_invoices = serde_json::to_string(&(id, &ar_invoices)).unwrap();
+            let buyer_npub = self
+                .contact_service
+                .get_contact(&buyer_id)
+                .expect("buyer not found")
+                .npub();
             client
-                .send_private_msg(buyer, json_seller_invoices, rumor_extra_tags)
+                .send_private_msg(buyer_npub, json_seller_invoices, rumor_extra_tags)
                 .await
                 .expect("unable to send private msg");
             ar_invoices
@@ -124,9 +140,33 @@ impl<'db> InvoiceService<'db> {
                     self.contact_service.insert_contact(&seller);
                     //dbg!(&invoices);
                     invoices.iter_mut().for_each(|inv| {
-                        assert_eq!(inv.seller(), sender);
+                        let seller_npub = self
+                            .contact_service
+                            .get_contact(&inv.seller_npub())
+                            .expect("seller not found")
+                            .npub();
+                        assert_eq!(seller_npub, sender);
                         //dbg!(&inv);
                         if inv.status() == Sent {
+                            // insert catalog items with gl account ids
+                            // TODO user should pick expense account to use for each item
+                            let expense_account_id = self
+                                .account_service
+                                .get_accounts()
+                                .iter()
+                                .filter(|a| a.account_type() == &AccountType::Expense)
+                                .map(|a| a.id())
+                                .next()
+                                .expect("no expense account configured");
+                            // TODO user should approve changes in catalog
+                            inv.items()
+                                .iter()
+                                .map(|i| i.catalog_item())
+                                .for_each(|item| {
+                                    self.catalog_service.insert_item(item, expense_account_id);
+                                });
+
+                            // insert invoice
                             self.insert_ap_invoice(inv)
                         }
                     })
@@ -140,11 +180,11 @@ impl<'db> InvoiceService<'db> {
 
     pub fn summary(&self, contact_service: &'db ContactService<'db>, invoice: &Invoice) {
         let seller_name = contact_service
-            .get_contact(&invoice.seller())
+            .get_contact(&invoice.seller_npub())
             .map(|s| s.name())
             .unwrap_or_else(|| "Unknown".to_string());
         let buyer_name = contact_service
-            .get_contact(&invoice.buyer())
+            .get_contact(&invoice.buyer_npub())
             .map(|b| b.name())
             .unwrap_or_else(|| "Unknown".to_string());
         println!(

@@ -1,12 +1,13 @@
 // Copyright (c) 2025 BTCSync Contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use crate::account::types::AccountType;
+use crate::account::types::{AccountNumber, AccountType};
 use crate::cost_basis::types::CostBasisMethod;
 use crate::cost_basis::types::{CurrencyCode, ExchangeRateSource};
 use bdk_wallet::bitcoin::Network;
 use bdk_wallet::descriptor::ExtendedDescriptor;
 use nostr_sdk::PublicKey;
+use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
@@ -33,6 +34,9 @@ pub struct Config {
 
     /// GL accounts config
     gl_accounts: Vec<AccountConfig>,
+
+    /// Catalog items config
+    catalog_items: Vec<CatalogItemConfig>,
 
     /// Specific bitcoin wallet configs
     wallets: HashMap<String, WalletConfig>,
@@ -81,6 +85,10 @@ impl Config {
 
     pub fn gl_accounts(&self) -> Vec<AccountConfig> {
         self.gl_accounts.clone()
+    }
+
+    pub fn catalog_items(&self) -> Vec<CatalogItemConfig> {
+        self.catalog_items.clone()
     }
 
     pub fn wallets(&self) -> &HashMap<String, WalletConfig> {
@@ -135,6 +143,24 @@ pub struct AccountConfig {
     pub account_type: AccountType,
 }
 
+/// Catalog item config.
+///
+/// Used to create or update catalog items from config file.
+#[derive(Debug, Deserialize, PartialOrd, Ord, PartialEq, Eq, Clone)]
+pub struct CatalogItemConfig {
+    /// Item number, human readable
+    pub number: String,
+    /// Units
+    pub units: String,
+    /// Unit price
+    pub unit_price: Decimal,
+    /// Description
+    pub description: String,
+    /// GL Account Number
+    /// For AR invoice items, use revenue accounts
+    pub gl_account_number: AccountNumber,
+}
+
 /// Bitcoin wallet config, fiat currency and cost basis method and labels.
 #[derive(Debug, Deserialize, PartialOrd, Ord, PartialEq, Eq, Clone)]
 pub struct WalletConfig {
@@ -143,6 +169,7 @@ pub struct WalletConfig {
     pub fiat_config: Option<FiatConfig>,
     pub required_signers: Vec<PublicKey>,
     pub optional_signers: Vec<PublicKey>,
+    /// Asset GL account number
     pub gl_account_number: u32,
 }
 
@@ -165,5 +192,6 @@ pub struct BankConfig {
     pub swift_bic_code: Option<String>,
     pub account_holder_name: String,
     pub account_number: String,
+    /// Asset GL account number
     pub gl_account_number: u32,
 }

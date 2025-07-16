@@ -1,9 +1,11 @@
 // Copyright (c) 2025 BTCSync Contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+use crate::contact::db::NPubBytes;
 use crate::invoice::types::InvoiceId;
 use crate::payment::types::{BtcPayment, BtcPaymentId};
 use bdk_wallet::bitcoin::Txid;
+use nostr_sdk::PublicKey;
 use redb::{Database, ReadableTable, TableDefinition};
 
 // number -> btc payment
@@ -15,7 +17,7 @@ const BTC_PAYMENT_TX_TABLE: TableDefinition<String, BtcPaymentId> =
     TableDefinition::new("btc_payment_tx_table");
 
 // ap invoice id -> btc payment number
-const BTC_PAYMENT_INVOICE_TABLE: TableDefinition<InvoiceId, BtcPaymentId> =
+const BTC_PAYMENT_INVOICE_TABLE: TableDefinition<(NPubBytes, InvoiceId), BtcPaymentId> =
     TableDefinition::new("btc_payment_invoice_table");
 
 pub(super) struct BtcPaymentDb<'db>(&'db Database);
@@ -67,11 +69,13 @@ impl<'db> BtcPaymentDb<'db> {
                     .remove(&found_txid.to_string())
                     .expect("failed to remove txid");
                 let found_invoice_ids = found.ap_invoice_ids();
-                found_invoice_ids.iter().for_each(|invoice_id| {
-                    payment_invoice_table
-                        .remove(invoice_id)
-                        .expect("failed to remove invoice id");
-                })
+                found_invoice_ids
+                    .iter()
+                    .for_each(|(seller_id, invoice_id)| {
+                        payment_invoice_table
+                            .remove((seller_id.to_bytes(), *invoice_id))
+                            .expect("failed to remove invoice id");
+                    })
             }
             // re-insert associated btc tx id for payment psbt
             payment_tx_table
@@ -80,11 +84,14 @@ impl<'db> BtcPaymentDb<'db> {
                     btc_payment_id,
                 )
                 .expect("failed to insert btc payment txid");
-            btc_payment.ap_invoice_ids().iter().for_each(|invoice_id| {
-                payment_invoice_table
-                    .insert(invoice_id, btc_payment_id)
-                    .expect("failed to insert invoice id");
-            });
+            btc_payment
+                .ap_invoice_ids()
+                .iter()
+                .for_each(|&(npub, invoice_id)| {
+                    payment_invoice_table
+                        .insert(&(npub.to_bytes(), invoice_id), btc_payment_id)
+                        .expect("failed to insert invoice id");
+                });
             btc_payment_id
         };
         write_tx
@@ -129,7 +136,11 @@ impl<'db> BtcPaymentDb<'db> {
         })
     }
 
-    pub fn get_btc_payment_by_invoice(&self, invoice_id: &InvoiceId) -> Option<BtcPayment> {
+    pub fn get_btc_payment_by_invoice(
+        &self,
+        seller_npub: PublicKey,
+        invoice_id: InvoiceId,
+    ) -> Option<BtcPayment> {
         let read_tx = self
             .0
             .begin_read()
@@ -141,7 +152,7 @@ impl<'db> BtcPaymentDb<'db> {
             .open_table(BTC_PAYMENT_INVOICE_TABLE)
             .expect("failed to open btc_payment ap invoice table");
         let btc_payment_id = btc_payment_invoice_table
-            .get(invoice_id)
+            .get((seller_npub.to_bytes(), invoice_id))
             .expect("failed to get btc payment number by invoice id")
             .map(|id| id.value());
         btc_payment_id.and_then(|id| {

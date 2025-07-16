@@ -5,11 +5,15 @@
 use crate::bitcoin::TxStatus;
 use crate::payment::BtcPaymentService;
 
+use crate::account::AccountService;
+use crate::account::types::Account;
+use crate::catalog::CatalogService;
+use crate::catalog::types::CatalogItem;
 use crate::cli::{
-    CliOpts, CliSubCommand, ContactSubCommand, InvoiceSubCommand, PaymentSubCommand,
-    WalletSubCommand, ap_invoice_input, bank_input, identity_input, new_contact_input,
-    new_identity_input, password_input, select_invoices_input, u32_input, wallet_address_input,
-    wallet_name_input,
+    AccountSubCommand, CliOpts, CliSubCommand, ContactSubCommand, InvoiceSubCommand,
+    PaymentSubCommand, WalletSubCommand, ap_invoice_input, bank_input, identity_input,
+    new_contact_input, new_identity_input, password_input, select_invoices_input, u32_input,
+    wallet_address_input, wallet_name_input,
 };
 use crate::config::Config;
 use crate::contact::ContactService;
@@ -21,7 +25,7 @@ use crate::invoice::types::Status::{BtcConfirmed, BtcConfirming};
 use bdk_bitcoind_rpc::Emitter;
 use bdk_bitcoind_rpc::bitcoincore_rpc::{Auth, Client, RpcApi};
 use bdk_wallet::KeychainKind::{External, Internal};
-use bdk_wallet::bitcoin::{Address, Amount, FeeRate, Transaction};
+use bdk_wallet::bitcoin::{Address, FeeRate, Transaction};
 use bdk_wallet::chain::CheckPoint;
 use bdk_wallet::rusqlite::Connection;
 use bdk_wallet::{PersistedWallet, Wallet};
@@ -41,6 +45,7 @@ use std::str::FromStr;
 
 mod account;
 mod bitcoin;
+mod catalog;
 mod cli;
 mod config;
 mod contact;
@@ -60,8 +65,6 @@ async fn main() {
     // TODO pre-validate only pubkeys are used in wallet and nostr configs?
     // load the config struct from the config file
     let config = Config::load(&config_file);
-    dbg!(&config);
-    // TODO load or update gl accounts
 
     let data_dir = &cli_opts.data_dir;
 
@@ -80,10 +83,27 @@ async fn main() {
     // setup database file
     info!("database: {}", &db_file.display());
     let db = Database::create(db_file).expect("failed to create database");
+    let account_service = AccountService::new(&db);
+    let catalog_service = CatalogService::new(&db);
     let cost_basis_service = CostBasisService::new(&db);
     let contact_service = ContactService::new(&db);
     let invoice_service = InvoiceService::new(&db);
     let btc_payment_service = BtcPaymentService::new(&db);
+
+    // load gl accounts if none exist
+    if account_service.get_accounts().is_empty() {
+        print!("Adding GL accounts...");
+        for config_account in config.gl_accounts() {
+            let account = Account::new(
+                config_account.number,
+                config_account.description,
+                config_account.account_type,
+            );
+            print!(" {}", account.number());
+            account_service.insert_account(&account);
+        }
+        println!(".");
+    }
 
     // find my identities
     let ids = contact_service.get_identities();
@@ -114,7 +134,46 @@ async fn main() {
         identity_input("identity", identities)
     };
 
+    let catalog_items = catalog_service.get_items(id.npub());
+    if catalog_items.is_empty() {
+        print!("Adding catalog items...");
+        for config_item in config.catalog_items() {
+            let item = CatalogItem::new(
+                id.npub(),
+                config_item.number,
+                config_item.units,
+                config_item.unit_price,
+                config_item.description,
+            );
+            let account = account_service
+                .get_account_by_number(&config_item.gl_account_number)
+                .expect("failed to get account for catalog item");
+            catalog_service.insert_item(&item, account.id());
+            print!(" {}", item.number());
+        }
+        println!(".");
+    }
+
     match cli_opts.subcommand {
+        CliSubCommand::Account(command) => match command {
+            AccountSubCommand::Details => {
+                todo!()
+            }
+            AccountSubCommand::Add => {
+                todo!()
+            }
+            AccountSubCommand::List => {
+                let accounts = account_service.get_accounts();
+                for account in accounts {
+                    println!(
+                        "{}: {} ({})",
+                        account.number(),
+                        account.description(),
+                        account.account_type()
+                    );
+                }
+            }
+        },
         CliSubCommand::Contact(command) => match command {
             ContactSubCommand::Details => {
                 todo!()
@@ -126,7 +185,14 @@ async fn main() {
             ContactSubCommand::List => {
                 println!("Contact Summary");
                 for contact in contact_service.get_contacts() {
-                    contact.summary()
+                    println!(
+                        "Name: {}, npub: {}",
+                        contact.name(),
+                        contact
+                            .npub()
+                            .to_bech32()
+                            .expect("cant convert npub to bech32")
+                    )
                 }
             }
             ContactSubCommand::Sync => {
@@ -137,10 +203,16 @@ async fn main() {
             InvoiceSubCommand::New => {
                 let identities = contact_service.get_identities();
                 let contacts = contact_service.get_contacts();
+                let catalog_items = catalog_service.get_items(id.npub());
                 let bank_config_fn = || bank_input(&config);
                 let new_address_fn = || wallet_address_input(&mut wallets, data_dir);
-                let invoice =
-                    ap_invoice_input(identities, contacts, bank_config_fn, new_address_fn);
+                let invoice = ap_invoice_input(
+                    identities,
+                    contacts,
+                    catalog_items,
+                    bank_config_fn,
+                    new_address_fn,
+                );
                 invoice_service.insert_ar_invoice(&invoice)
             }
             InvoiceSubCommand::List => {
@@ -189,7 +261,7 @@ async fn main() {
                     .into_iter()
                     .filter(|inv| {
                         btc_payment_service
-                            .get_payment_for_invoice(inv.id())
+                            .get_payment_for_invoice(inv.seller_npub(), inv.id())
                             .is_none()
                     })
                     .collect::<Vec<_>>();
@@ -265,24 +337,39 @@ async fn main() {
                         let tx_details = wallet
                             .tx_details(wallet_tx.tx_node.compute_txid())
                             .expect("unable to compute tx_details");
-                        if tx_details.balance_delta.is_positive() {
-                            println!(
-                                "{}: Txid {}: RECV {}",
-                                TxStatus::from((chain_tip, &tx_details.chain_position)),
-                                short_txid(&tx_details.tx),
-                                &tx_details.balance_delta.display_dynamic()
-                            );
-                        } else {
-                            println!(
-                                "{}: Txid {}: SENT {}",
-                                TxStatus::from((chain_tip, &tx_details.chain_position)),
-                                short_txid(&tx_details.tx),
-                                &tx_details
-                                    .balance_delta
-                                    .unsigned_abs()
-                                    .unchecked_sub(tx_details.fee.unwrap_or(Amount::ZERO))
-                                    .display_dynamic()
-                            );
+                        wallet_tx.tx_node.output.iter().for_each(|output| {
+                            let script_buf = output.clone().script_pubkey;
+                            let address = Address::from_script(&script_buf, config.network())
+                                .expect("failed to get script address");
+                            match wallet.derivation_of_spk(script_buf) {
+                                None => {
+                                    // sent to address
+                                    println!(
+                                        "{}: Txid {}: SENT {} to {}",
+                                        TxStatus::from((chain_tip, &tx_details.chain_position)),
+                                        short_txid(&tx_details.tx),
+                                        output.value.display_dynamic(),
+                                        address
+                                    );
+                                }
+                                Some((External, index)) => {
+                                    // received to address
+                                    println!(
+                                        "{}: Txid {}: RECV {} to {}:{}",
+                                        TxStatus::from((chain_tip, &tx_details.chain_position)),
+                                        short_txid(&tx_details.tx),
+                                        output.value.display_dynamic(),
+                                        index,
+                                        address
+                                    );
+                                }
+                                Some((Internal, _index)) => {
+                                    // change address
+                                }
+                            }
+                        });
+                        // TODO is there a better way to find determine if I paid a fee amount?
+                        if !tx_details.balance_delta.is_positive() {
                             if let Some(fee) = &tx_details.fee {
                                 println!(
                                     "{}: Txid {}: FEE  {}",

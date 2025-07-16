@@ -15,6 +15,7 @@ use bdk_wallet::PersistedWallet;
 use bdk_wallet::bitcoin::{Amount, FeeRate};
 use bdk_wallet::rusqlite::Connection;
 use chrono::Utc;
+use nostr_sdk::PublicKey;
 use redb::Database;
 use rust_decimal::Decimal;
 use rust_decimal::prelude::ToPrimitive;
@@ -103,7 +104,10 @@ impl<'db> BtcPaymentService<'db> {
         let psbt = builder.finish().expect("could not build psbt from wallet");
         dbg!(&psbt.to_string());
         // TODO add btc sell records??
-        let ap_invoice_ids = ap_invoices.iter().map(|invoice| invoice.id()).collect();
+        let ap_invoice_ids = ap_invoices
+            .iter()
+            .map(|invoice| (invoice.seller_npub(), invoice.id()))
+            .collect();
         let payment = BtcPayment::new(wallet_name, date, psbt, ap_invoice_ids);
         self.db.insert_btc_payment(&payment);
         payment
@@ -113,7 +117,11 @@ impl<'db> BtcPaymentService<'db> {
         self.db.get_payments()
     }
 
-    pub fn get_payment_for_invoice(&self, invoice_id: InvoiceId) -> Option<BtcPayment> {
-        self.db.get_btc_payment_by_invoice(&invoice_id)
+    pub fn get_payment_for_invoice(
+        &self,
+        seller_npub: PublicKey,
+        invoice_id: InvoiceId,
+    ) -> Option<BtcPayment> {
+        self.db.get_btc_payment_by_invoice(seller_npub, invoice_id)
     }
 }
