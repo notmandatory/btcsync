@@ -19,7 +19,7 @@ impl<'db> AccountService<'db> {
         self.0.insert_account(account)
     }
 
-    pub fn get_account(&self, account_id: AccountId) -> Option<Account> {
+    pub fn get_account(&self, account_id: &AccountId) -> Option<Account> {
         self.0.get_account(account_id)
     }
 

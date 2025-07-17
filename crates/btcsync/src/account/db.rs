@@ -74,7 +74,7 @@ impl<'db> AccountDb<'db> {
             .expect("failed to commit new invoice transaction");
     }
 
-    pub fn get_account(&self, account_id: AccountId) -> Option<Account> {
+    pub fn get_account(&self, account_id: &AccountId) -> Option<Account> {
         let read_tx = self
             .0
             .begin_read()

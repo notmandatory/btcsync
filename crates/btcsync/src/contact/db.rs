@@ -40,6 +40,9 @@ impl<'db> ContactDb<'db> {
                 .open_table(CONTACT_NPUB_TABLE)
                 .expect("failed to open contact npub table");
             write_tx
+                .open_multimap_table(CONTACT_ACCOUNTS_TABLE)
+                .expect("failed to open contact accounts table");
+            write_tx
                 .open_table(NOSTR_EVENT_ID_TABLE)
                 .expect("failed to open nostr event id table for write");
         }
@@ -154,6 +157,44 @@ impl<'db> ContactDb<'db> {
             .collect()
     }
 
+    pub fn get_account_ids(&self, npub: &PublicKey) -> Vec<AccountId> {
+        let read_tx = self
+            .0
+            .begin_read()
+            .expect("failed to create read transaction");
+        let contact_accounts_table = read_tx
+            .open_multimap_table(CONTACT_ACCOUNTS_TABLE)
+            .expect("failed to open contact accounts table");
+        contact_accounts_table
+            .get(npub.to_bytes())
+            .expect("failed to get contact accounts")
+            .map(|mmv| mmv.expect("failed to get contact account value").value())
+            .collect::<Vec<AccountId>>()
+    }
+
+    pub fn set_account_ids(&self, npub: &PublicKey, account_ids: Vec<AccountId>) {
+        let write_tx = self
+            .0
+            .begin_write()
+            .expect("failed to create write transaction");
+        {
+            let mut contact_accounts_table = write_tx
+                .open_multimap_table(CONTACT_ACCOUNTS_TABLE)
+                .expect("failed to open contact accounts table");
+            contact_accounts_table
+                .remove_all(npub.to_bytes())
+                .expect("failed to remove contact account ids");
+            account_ids.iter().for_each(|account_id| {
+                contact_accounts_table
+                    .insert(npub.to_bytes(), account_id)
+                    .expect("failed to insert contact account id");
+            });
+        }
+        write_tx
+            .commit()
+            .expect("failed to commit write transaction");
+    }
+
     // insert new nostr event, should never modify existing event
     pub(super) fn insert_event(&self, event: &Event) {
         let write_tx = self
@@ -176,7 +217,7 @@ impl<'db> ContactDb<'db> {
                     "event already exists with different data"
                 );
             }
-        };
+        }
         write_tx
             .commit()
             .expect("failed to commit new invoice transaction");

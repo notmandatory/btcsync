@@ -17,18 +17,27 @@ impl<'db> CatalogService<'db> {
         CatalogService(CatalogDb::new(db))
     }
 
-    pub fn insert_item(&self, item: &CatalogItem, account_id: AccountId) {
-        self.0.insert_item(item, account_id);
+    pub fn insert_item(&self, item: &CatalogItem) {
+        self.0.insert_item(item);
     }
 
-    pub fn get_items(&self, seller_npub: PublicKey) -> Vec<CatalogItem> {
+    pub fn set_item_account(
+        &self,
+        seller_npub: &PublicKey,
+        item_id: &CatalogItemId,
+        account_id: &AccountId,
+    ) {
+        self.0.set_item_account(seller_npub, item_id, account_id);
+    }
+
+    pub fn get_items(&self, seller_npub: &PublicKey) -> Vec<CatalogItem> {
         self.0.get_items(seller_npub)
     }
 
     pub fn get_item_account(
         &self,
-        seller_npub: PublicKey,
-        item_id: CatalogItemId,
+        seller_npub: &PublicKey,
+        item_id: &CatalogItemId,
     ) -> Option<AccountId> {
         self.0.get_item_account(seller_npub, item_id)
     }

@@ -5,7 +5,6 @@ mod db;
 pub mod types;
 
 use crate::account::AccountService;
-use crate::account::types::AccountType;
 use crate::catalog::CatalogService;
 use crate::contact::ContactService;
 use crate::contact::types::Contact;
@@ -148,22 +147,15 @@ impl<'db> InvoiceService<'db> {
                         assert_eq!(seller_npub, sender);
                         //dbg!(&inv);
                         if inv.status() == Sent {
-                            // insert catalog items with gl account ids
-                            // TODO user should pick expense account to use for each item
-                            let expense_account_id = self
-                                .account_service
-                                .get_accounts()
-                                .iter()
-                                .filter(|a| a.account_type() == &AccountType::Expense)
-                                .map(|a| a.id())
-                                .next()
-                                .expect("no expense account configured");
-                            // TODO user should approve changes in catalog
+                            // insert catalog items without gl account ids
+                            // TODO user must add item expense gl account (if missing) before
+                            // posting invoices TODO user should approve
+                            // changes in catalog
                             inv.items()
                                 .iter()
                                 .map(|i| i.catalog_item())
                                 .for_each(|item| {
-                                    self.catalog_service.insert_item(item, expense_account_id);
+                                    self.catalog_service.insert_item(item);
                                 });
 
                             // insert invoice

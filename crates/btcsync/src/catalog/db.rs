@@ -31,7 +31,7 @@ impl<'db> CatalogDb<'db> {
     }
 
     // insert new or update existing catalog item
-    pub fn insert_item(&self, item: &CatalogItem, account_id: AccountId) {
+    pub fn insert_item(&self, item: &CatalogItem) {
         let write_tx = self
             .0
             .begin_write()
@@ -46,19 +46,36 @@ impl<'db> CatalogDb<'db> {
                 .insert((seller_npub.to_bytes(), item_id), item)
                 .expect("failed to insert new catalog item")
                 .map(|i| i.value());
-            let mut item_account_table = write_tx
-                .open_table(CATALOG_ITEM_ACCOUNT_TABLE)
-                .expect("failed to open catalog item account table");
-            let _found = item_account_table
-                .insert((item.seller_npub().to_bytes(), item.id()), account_id)
-                .expect("failed to insert new catalog item account");
         };
         write_tx
             .commit()
             .expect("failed to commit insert catalog item transaction");
     }
 
-    pub fn get_items(&self, seller_npub: PublicKey) -> Vec<CatalogItem> {
+    pub fn set_item_account(
+        &self,
+        seller_npub: &PublicKey,
+        item_id: &CatalogItemId,
+        account_id: &AccountId,
+    ) {
+        let write_tx = self
+            .0
+            .begin_write()
+            .expect("failed to begin write transaction");
+        {
+            let mut item_account_table = write_tx
+                .open_table(CATALOG_ITEM_ACCOUNT_TABLE)
+                .expect("failed to open catalog item account table");
+            let _found = item_account_table
+                .insert((seller_npub.to_bytes(), *item_id), account_id)
+                .expect("failed to insert new catalog item account");
+        }
+        write_tx
+            .commit()
+            .expect("failed to commit insert catalog item transaction");
+    }
+
+    pub fn get_items(&self, seller_npub: &PublicKey) -> Vec<CatalogItem> {
         let read_tx = self
             .0
             .begin_read()
@@ -79,8 +96,8 @@ impl<'db> CatalogDb<'db> {
 
     pub fn get_item_account(
         &self,
-        seller_npub: PublicKey,
-        item_id: CatalogItemId,
+        seller_npub: &PublicKey,
+        item_id: &CatalogItemId,
     ) -> Option<AccountId> {
         let read_tx = self
             .0
@@ -90,7 +107,7 @@ impl<'db> CatalogDb<'db> {
             .open_table(CATALOG_ITEM_ACCOUNT_TABLE)
             .expect("failed to open catalog item account table");
         item_account_table
-            .get((seller_npub.to_bytes(), item_id))
+            .get((seller_npub.clone().to_bytes(), *item_id))
             .expect("failed to get account from catalog item account")
             .map(|a| a.value())
     }

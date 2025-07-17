@@ -4,6 +4,7 @@
 pub mod db;
 pub mod types;
 
+use crate::account::types::AccountId;
 use crate::contact::db::ContactDb;
 use crate::contact::types::Contact;
 use aes_gcm_siv::aead::Aead;
@@ -46,6 +47,14 @@ impl<'db> ContactService<'db> {
 
     pub fn get_contacts(&self) -> Vec<Contact> {
         self.0.get_contacts()
+    }
+
+    pub fn get_account_ids(&self, npub: &PublicKey) -> Vec<AccountId> {
+        self.0.get_account_ids(npub)
+    }
+
+    pub fn set_account_ids(&self, npub: &PublicKey, account_ids: Vec<AccountId>) {
+        self.0.set_account_ids(npub, account_ids);
     }
 
     pub async fn nostr_client(&self, id: &Contact, password: String) -> nostr_sdk::Client {

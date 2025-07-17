@@ -10,10 +10,10 @@ use crate::account::types::Account;
 use crate::catalog::CatalogService;
 use crate::catalog::types::CatalogItem;
 use crate::cli::{
-    AccountSubCommand, CliOpts, CliSubCommand, ContactSubCommand, InvoiceSubCommand,
-    PaymentSubCommand, WalletSubCommand, ap_invoice_input, bank_input, identity_input,
-    new_contact_input, new_identity_input, password_input, select_invoices_input, u32_input,
-    wallet_address_input, wallet_name_input,
+    AccountSubCommand, CatalogSubCommand, CliOpts, CliSubCommand, ContactSubCommand,
+    InvoiceSubCommand, PaymentSubCommand, WalletSubCommand, accounts_input, ap_invoice_input,
+    bank_input, contact_input, new_contact_input, new_identity_input, password_input,
+    select_invoices_input, string_input, u32_input, wallet_address_input, wallet_name_input,
 };
 use crate::config::Config;
 use crate::contact::ContactService;
@@ -131,10 +131,10 @@ async fn main() {
         ids[0].clone()
     } else {
         let identities = contact_service.get_identities();
-        identity_input("identity", identities)
+        contact_input("identity", &identities)
     };
 
-    let catalog_items = catalog_service.get_items(id.npub());
+    let catalog_items = catalog_service.get_items(&id.npub());
     if catalog_items.is_empty() {
         print!("Adding catalog items...");
         for config_item in config.catalog_items() {
@@ -148,8 +148,9 @@ async fn main() {
             let account = account_service
                 .get_account_by_number(&config_item.gl_account_number)
                 .expect("failed to get account for catalog item");
-            catalog_service.insert_item(&item, account.id());
-            print!(" {}", item.number());
+            catalog_service.insert_item(&item);
+            catalog_service.set_item_account(&item.seller_npub(), &item.id(), &account.id());
+            print!(" {}({})", item.number(), account.number());
         }
         println!(".");
     }
@@ -174,24 +175,87 @@ async fn main() {
                 }
             }
         },
-        CliSubCommand::Contact(command) => match command {
-            ContactSubCommand::Details => {
+        CliSubCommand::Catalog(command) => match command {
+            CatalogSubCommand::Add => {
                 todo!()
             }
+            CatalogSubCommand::Edit => {
+                todo!()
+            }
+            CatalogSubCommand::List => {
+                let contacts = contact_service.get_contacts();
+                let contact = contact_input("seller", &contacts);
+                let items = catalog_service.get_items(&contact.npub());
+                for item in items {
+                    let account = catalog_service
+                        .get_item_account(&item.seller_npub(), &item.id())
+                        .and_then(|a_id| account_service.get_account(&a_id));
+                    println!(
+                        "{}:{} '{}', {} {}, {}",
+                        item.id(),
+                        item.number(),
+                        item.description(),
+                        item.unit_price(),
+                        item.units(),
+                        account
+                            .map(|a| {
+                                let number = a.number().to_string();
+                                let desc = a.description().to_string();
+                                let acc_type = a.account_type().to_string();
+                                format!("ACCT {} '{}' ({})", number, desc, acc_type)
+                            })
+                            .unwrap_or("No Account".to_string()),
+                    );
+                }
+            }
+            CatalogSubCommand::Send => {
+                todo!()
+            }
+        },
+        CliSubCommand::Contact(command) => match command {
             ContactSubCommand::Add => {
                 let contact = new_contact_input();
                 contact_service.insert_contact(&contact);
             }
+            ContactSubCommand::Edit => {
+                let contacts = contact_service.get_contacts();
+                let mut contact = contact_input("seller", &contacts);
+                // Display name
+                let new_display_name =
+                    string_input("display name", contact.display_name().unwrap_or_default());
+                contact.set_display_name(new_display_name);
+                contact_service.insert_contact(&contact);
+                // GL Accounts
+                let accounts = account_service.get_accounts();
+                let selected_accounts = accounts_input("valid accounts", accounts);
+                let account_ids = selected_accounts.iter().map(|a| a.id()).collect::<Vec<_>>();
+                contact_service.set_account_ids(&contact.npub(), account_ids);
+            }
             ContactSubCommand::List => {
                 println!("Contact Summary");
                 for contact in contact_service.get_contacts() {
+                    let account_ids = contact_service.get_account_ids(&contact.npub());
+                    let accounts: String = if !account_ids.is_empty() {
+                        account_ids
+                            .iter()
+                            .map(|a_id| {
+                                let account = account_service
+                                    .get_account(a_id)
+                                    .expect("failed to get account");
+                                format!(" {} ({})", account.number(), account.account_type())
+                            })
+                            .collect()
+                    } else {
+                        "No accounts".to_string()
+                    };
                     println!(
-                        "Name: {}, npub: {}",
+                        "Name: {}, npub: {}, {}",
                         contact.name(),
                         contact
                             .npub()
                             .to_bech32()
-                            .expect("cant convert npub to bech32")
+                            .expect("cant convert npub to bech32"),
+                        accounts
                     )
                 }
             }
@@ -203,12 +267,12 @@ async fn main() {
             InvoiceSubCommand::New => {
                 let identities = contact_service.get_identities();
                 let contacts = contact_service.get_contacts();
-                let catalog_items = catalog_service.get_items(id.npub());
+                let catalog_items = catalog_service.get_items(&id.npub());
                 let bank_config_fn = || bank_input(&config);
                 let new_address_fn = || wallet_address_input(&mut wallets, data_dir);
                 let invoice = ap_invoice_input(
-                    identities,
-                    contacts,
+                    &identities,
+                    &contacts,
                     catalog_items,
                     bank_config_fn,
                     new_address_fn,

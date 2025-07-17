@@ -49,6 +49,18 @@ impl Contact {
         }
     }
 
+    pub fn display_name(&self) -> Option<String> {
+        self.display_name.clone()
+    }
+
+    pub fn set_display_name(&mut self, display_name: String) {
+        if !display_name.is_empty() {
+            self.display_name = Some(display_name);
+        } else {
+            self.display_name = None;
+        }
+    }
+
     pub fn name(&self) -> String {
         if self.display_name.is_some() {
             self.display_name.as_ref().unwrap().to_string()

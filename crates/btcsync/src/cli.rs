@@ -1,6 +1,7 @@
 // Copyright (c) 2025 BTCSync Contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+use crate::account::types::Account;
 use crate::catalog::types::CatalogItem;
 use crate::config::{BankConfig, Config};
 use crate::contact::ContactService;
@@ -14,7 +15,7 @@ use bdk_wallet::{KeychainKind, PersistedWallet};
 use chrono::{DateTime, Local, Utc};
 use clap::{Parser, Subcommand};
 use dialoguer::theme::ColorfulTheme;
-use dialoguer::{Confirm, FuzzySelect, Input, MultiSelect, Password, Select};
+use dialoguer::{Confirm, Input, MultiSelect, Password, Select};
 use nostr_sdk::PublicKey;
 use rust_decimal::Decimal;
 use rust_decimal::prelude::FromPrimitive;
@@ -54,6 +55,9 @@ pub enum CliSubCommand {
     /// Account sub-commands
     #[command(subcommand)]
     Account(AccountSubCommand),
+    /// Catalog sub-commands
+    #[command(subcommand)]
+    Catalog(CatalogSubCommand),
     /// Contact sub-commands
     #[command(subcommand)]
     Contact(ContactSubCommand),
@@ -80,14 +84,28 @@ pub enum AccountSubCommand {
     List,
 }
 
+/// Catalog sub-commands.
+#[derive(Debug, Subcommand, Clone, PartialEq)]
+#[command(rename_all = "snake")]
+pub enum CatalogSubCommand {
+    /// Add a new catalog item
+    Add,
+    /// Edit details for a catalog item
+    Edit,
+    /// Get summary list of catalog items
+    List,
+    /// Send catalog items to contacts
+    Send,
+}
+
 /// Contact sub-commands.
 #[derive(Debug, Subcommand, Clone, PartialEq)]
 #[command(rename_all = "snake")]
 pub enum ContactSubCommand {
-    /// Get details for a contact
-    Details,
     /// Add a new contact
     Add,
+    /// Edit details for a contact
+    Edit,
     /// Get summary list of contacts
     List,
     /// Sync contacts with nostr relays
@@ -143,9 +161,10 @@ pub enum WalletSubCommand {
     Signer,
 }
 
-pub fn string_input(prompt: &str) -> String {
+pub fn string_input<S: Into<String>>(prompt: &str, default: S) -> String {
     Input::with_theme(&ColorfulTheme::default())
         .with_prompt(prompt)
+        .default(default.into())
         .interact_text()
         .expect("invalid input string")
 }
@@ -247,12 +266,12 @@ pub fn new_identity_input(config: &Config) -> (nostr_sdk::Keys, String, Contact)
     let keys = match item {
         0 => nostr_sdk::Keys::generate(),
         1 => {
-            let nsec = string_input("nsec");
+            let nsec = string_input("nsec", "");
             nostr_sdk::Keys::parse(&nsec).expect("invalid nsec")
         }
         _ => unreachable!(),
     };
-    let display_name = string_input("display name");
+    let display_name = string_input("display name", "");
     let mut contact = Contact::new(keys.public_key, Some(display_name));
     let relays = &config.nostr().relays;
     contact.add_relays(relays.clone());
@@ -261,9 +280,9 @@ pub fn new_identity_input(config: &Config) -> (nostr_sdk::Keys, String, Contact)
 }
 
 pub fn new_contact_input() -> Contact {
-    let npub = string_input("Npub");
+    let npub = string_input("Npub", "");
     let npub = PublicKey::parse(&npub).expect("invalid npub");
-    let display_name = string_input("Display Name");
+    let display_name = string_input("Display Name", "");
     Contact::new(npub, Some(display_name))
 }
 
@@ -369,8 +388,8 @@ pub fn wallet_address_input(
 }
 
 pub fn ap_invoice_input<AF, BF>(
-    identities: Vec<Contact>,
-    contacts: Vec<Contact>,
+    identities: &Vec<Contact>,
+    contacts: &Vec<Contact>,
     catalog_items: Vec<CatalogItem>,
     bank_config_fn: BF,
     new_address_fn: AF,
@@ -379,8 +398,10 @@ where
     BF: Fn() -> BankConfig,
     AF: FnMut() -> Address,
 {
-    let seller = identity_input("Seller", identities.clone());
-    let buyer = contact_input("Buyer", identities, contacts);
+    let seller = contact_input("Seller", identities);
+    let mut buyers = contacts.clone();
+    buyers.retain(|c| !identities.contains(c));
+    let buyer = contact_input("Buyer", &buyers);
     let date = datetime_input("Date");
     let due_date = due_date_input("Due Date");
 
@@ -417,7 +438,7 @@ pub fn ap_invoice_po_input(invoice: &mut Invoice) {
         .interact()
         .unwrap()
     {
-        let po = string_input("PO Number");
+        let po = string_input("PO Number", "");
         invoice.set_po_number(po);
     }
 }
@@ -428,7 +449,7 @@ pub fn ap_invoice_memo_input(invoice: &mut Invoice) {
         .interact()
         .unwrap()
     {
-        let memo = string_input("Memo");
+        let memo = string_input("Memo", "");
         invoice.set_memo(memo);
     }
 }
@@ -478,8 +499,8 @@ pub fn select_invoices_input(
         .collect()
 }
 
-pub fn identity_input(prompt: &str, identities: Vec<Contact>) -> Contact {
-    let selections = identities
+pub fn contact_input(prompt: &str, contacts: &Vec<Contact>) -> Contact {
+    let selections = contacts
         .into_iter()
         .map(|c| ContactName(c.clone()))
         .collect::<Vec<_>>();
@@ -494,27 +515,28 @@ pub fn identity_input(prompt: &str, identities: Vec<Contact>) -> Contact {
     selections[selection].0.clone()
 }
 
-pub fn contact_input(
-    prompt: &str,
-    identities: Vec<Contact>,
-    mut contacts: Vec<Contact>,
-) -> Contact {
-    contacts.retain(|c| !identities.contains(c));
-    let selections = contacts.into_iter().map(ContactName).collect::<Vec<_>>();
-    let selection = FuzzySelect::with_theme(&ColorfulTheme::default())
-        .with_prompt(prompt)
-        .items(&selections[..])
-        .interact()
-        .unwrap();
-
-    //println!("Contact selected: {:?}", selections[selection]);
-    selections[selection].0.clone()
-}
-
 pub fn wallet_name_input(wallets: &HashMap<String, PersistedWallet<Connection>>) -> String {
     let wallet_names = wallets
         .keys()
         .map(|k| k.to_string())
         .collect::<Vec<String>>();
     string_select_input("Wallet Name", &wallet_names)
+}
+
+pub fn accounts_input(prompt: &str, accounts: Vec<Account>) -> Vec<Account> {
+    let items = accounts
+        .iter()
+        .map(|a| format!("{}: '{}' {}", a.number(), a.description(), a.account_type()))
+        .collect::<Vec<_>>();
+    let defaults = &[];
+    let all_selected = MultiSelect::with_theme(&ColorfulTheme::default())
+        .with_prompt(prompt)
+        .items(&items[..])
+        .defaults(&defaults[..])
+        .interact()
+        .expect("invalid payment methods selected");
+    all_selected
+        .iter()
+        .map(|p| accounts[*p].clone())
+        .collect::<Vec<_>>()
 }
