@@ -7,6 +7,7 @@ use crate::catalog::types::{CatalogItem, CatalogItemId};
 use nostr_sdk::PublicKey;
 use redb::Database;
 
+pub mod cli;
 mod db;
 pub mod types;
 

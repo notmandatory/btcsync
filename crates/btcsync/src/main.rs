@@ -6,22 +6,27 @@ use crate::bitcoin::TxStatus;
 use crate::payment::BtcPaymentService;
 
 use crate::account::AccountService;
-use crate::account::types::Account;
+use crate::account::cli::{AccountSubCommand, multi_accounts_input, single_account_input};
+use crate::account::types::{Account, AccountType};
 use crate::catalog::CatalogService;
+use crate::catalog::cli::{CatalogSubCommand, catalog_item_input};
 use crate::catalog::types::CatalogItem;
 use crate::cli::{
-    AccountSubCommand, CatalogSubCommand, CliOpts, CliSubCommand, ContactSubCommand,
-    InvoiceSubCommand, PaymentSubCommand, WalletSubCommand, accounts_input, ap_invoice_input,
-    bank_input, contact_input, new_contact_input, new_identity_input, password_input,
-    select_invoices_input, string_input, u32_input, wallet_address_input, wallet_name_input,
+    CliOpts, CliSubCommand, WalletSubCommand, bank_input, decimal_input, password_input,
+    string_input, u32_input, wallet_address_input, wallet_name_input,
 };
 use crate::config::Config;
 use crate::contact::ContactService;
+use crate::contact::cli::{
+    ContactSubCommand, contact_input, new_contact_input, new_identity_input,
+};
 use crate::cost_basis::CostBasisService;
 use crate::cost_basis::types::{BtcBuy, CostBasisMethod, ExchangeRate};
 use crate::cost_basis::{calc_btc_sell_by_lots_average, calc_btc_sell_by_lots_in_order};
 use crate::invoice::InvoiceService;
+use crate::invoice::cli::{InvoiceSubCommand, ap_invoice_input, select_invoices_input};
 use crate::invoice::types::Status::{BtcConfirmed, BtcConfirming};
+use crate::payment::cli::PaymentSubCommand;
 use bdk_bitcoind_rpc::Emitter;
 use bdk_bitcoind_rpc::bitcoincore_rpc::{Auth, Client, RpcApi};
 use bdk_wallet::KeychainKind::{External, Internal};
@@ -180,7 +185,45 @@ async fn main() {
                 todo!()
             }
             CatalogSubCommand::Edit => {
-                todo!()
+                let contacts = contact_service.get_contacts();
+                let contact = contact_input("edit catalog for", &contacts);
+                let catalog_items = catalog_service.get_items(&contact.npub());
+                if !catalog_items.is_empty() {
+                    let mut item = catalog_item_input(&catalog_items).clone();
+                    // Item number, human readable
+                    let new_number = string_input("number", item.number());
+                    item.set_number(new_number);
+                    // Units
+                    let new_units = string_input("units", item.units());
+                    item.set_units(new_units);
+                    // Unit price
+                    let new_unit_price = decimal_input("unit_price", item.unit_price(), None);
+                    item.set_unit_price(new_unit_price);
+                    // Description
+                    let new_description = string_input("description", item.description());
+                    item.set_description(new_description);
+                    catalog_service.insert_item(&item);
+
+                    // TODO filter accounts for id (only revenue) vs seller (only expense)
+                    // GL Accounts
+                    let accounts = account_service
+                        .get_accounts()
+                        .into_iter()
+                        .filter(|a| {
+                            [AccountType::Revenue, AccountType::Expense].contains(a.account_type())
+                        })
+                        .collect();
+                    let existing_account =
+                        catalog_service.get_item_account(&contact.npub(), &item.id());
+                    let selected_accounts =
+                        single_account_input("valid accounts", accounts, existing_account);
+                    let account_id = selected_accounts.map(|a| a.id());
+                    if let Some(account_id) = account_id {
+                        catalog_service.set_item_account(&contact.npub(), &item.id(), &account_id);
+                    }
+                } else {
+                    println!("no catalog items to edit")
+                }
             }
             CatalogSubCommand::List => {
                 let contacts = contact_service.get_contacts();
@@ -219,15 +262,24 @@ async fn main() {
             }
             ContactSubCommand::Edit => {
                 let contacts = contact_service.get_contacts();
-                let mut contact = contact_input("seller", &contacts);
+                let mut contact = contact_input("edit contact", &contacts);
                 // Display name
                 let new_display_name =
                     string_input("display name", contact.display_name().unwrap_or_default());
                 contact.set_display_name(new_display_name);
                 contact_service.insert_contact(&contact);
+                // TODO separately select optional asset and optional liability accounts
                 // GL Accounts
-                let accounts = account_service.get_accounts();
-                let selected_accounts = accounts_input("valid accounts", accounts);
+                let accounts = account_service
+                    .get_accounts()
+                    .into_iter()
+                    .filter(|a| {
+                        [AccountType::Asset, AccountType::Liability].contains(a.account_type())
+                    })
+                    .collect();
+                let existing_accounts = contact_service.get_account_ids(&contact.npub());
+                let selected_accounts =
+                    multi_accounts_input("valid accounts", accounts, existing_accounts);
                 let account_ids = selected_accounts.iter().map(|a| a.id()).collect::<Vec<_>>();
                 contact_service.set_account_ids(&contact.npub(), account_ids);
             }

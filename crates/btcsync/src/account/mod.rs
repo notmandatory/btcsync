@@ -5,6 +5,7 @@ use crate::account::db::AccountDb;
 use crate::account::types::{Account, AccountId, AccountNumber, Entry};
 use redb::Database;
 
+pub mod cli;
 mod db;
 pub mod types;
 

@@ -59,15 +59,31 @@ impl CatalogItem {
         &self.number
     }
 
+    pub fn set_number<S: Into<String>>(&mut self, number: S) {
+        self.number = number.into();
+    }
+
     pub fn units(&self) -> &str {
         &self.units
+    }
+
+    pub fn set_units<S: Into<String>>(&mut self, units: S) {
+        self.units = units.into();
     }
 
     pub fn unit_price(&self) -> Decimal {
         self.unit_price
     }
 
+    pub fn set_unit_price(&mut self, price: Decimal) {
+        self.unit_price = price;
+    }
+
     pub fn description(&self) -> &str {
         &self.description
+    }
+
+    pub fn set_description<S: Into<String>>(&mut self, description: S) {
+        self.description = description.into();
     }
 }
