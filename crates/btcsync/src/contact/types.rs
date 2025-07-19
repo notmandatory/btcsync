@@ -1,6 +1,7 @@
 // Copyright (c) 2025 BTCSync Contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+use crate::account::types::AccountId;
 use nostr_sdk::{PublicKey, ToBech32};
 use redb_derive::RedbSerdeValue;
 use serde::{Deserialize, Serialize};
@@ -95,5 +96,41 @@ pub struct ContactName(pub Contact);
 impl Display for ContactName {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.0.name())
+    }
+}
+
+#[derive(
+    Serialize, Deserialize, RedbSerdeValue, Default, Debug, PartialOrd, Ord, PartialEq, Eq, Clone,
+)]
+pub struct ContactAccounts {
+    asset_account_id: Option<AccountId>,
+    liability_account_id: Option<AccountId>,
+}
+
+impl ContactAccounts {
+    pub fn new(
+        asset_account_id: Option<AccountId>,
+        liability_account_id: Option<AccountId>,
+    ) -> Self {
+        ContactAccounts {
+            asset_account_id,
+            liability_account_id,
+        }
+    }
+
+    pub fn asset_account_id(&self) -> Option<AccountId> {
+        self.asset_account_id.clone()
+    }
+
+    pub fn set_asset_account_id(&mut self, asset_account_id: Option<AccountId>) {
+        self.asset_account_id = asset_account_id;
+    }
+
+    pub fn liability_account_id(&self) -> Option<AccountId> {
+        self.liability_account_id.clone()
+    }
+
+    pub fn set_liability_account_id(&mut self, liability_account_id: Option<AccountId>) {
+        self.liability_account_id = liability_account_id;
     }
 }

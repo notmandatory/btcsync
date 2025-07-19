@@ -45,7 +45,7 @@ pub fn multi_accounts_input(
 
 pub fn single_account_input(
     prompt: &str,
-    accounts: Vec<Account>,
+    accounts: &Vec<Account>,
     default_account: Option<AccountId>,
 ) -> Option<Account> {
     let items = accounts

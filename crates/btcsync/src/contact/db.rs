@@ -1,12 +1,11 @@
 // Copyright (c) 2025 BTCSync Contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use super::types::Contact;
+use super::types::{Contact, ContactAccounts};
 use super::{decrypt_nsec, encrypt_nsec};
-use crate::account::types::AccountId;
 use nostr_sdk::SecretKey;
 use nostr_sdk::{Event, EventId, PublicKey};
-use redb::{Database, MultimapTableDefinition, ReadableTable, TableDefinition, WriteTransaction};
+use redb::{Database, ReadableTable, TableDefinition, WriteTransaction};
 use redb_derive::RedbSerdeValue;
 use serde::{Deserialize, Serialize};
 
@@ -19,8 +18,8 @@ const IDENTITY_NPUB_NSEC_TABLE: TableDefinition<NPubBytes, NSecEncryptedBytes> =
 const CONTACT_NPUB_TABLE: TableDefinition<NPubBytes, Contact> =
     TableDefinition::new("contact_npub_table");
 
-const CONTACT_ACCOUNTS_TABLE: MultimapTableDefinition<NPubBytes, AccountId> =
-    MultimapTableDefinition::new("contact_accounts_table");
+const CONTACT_ACCOUNTS_TABLE: TableDefinition<NPubBytes, ContactAccounts> =
+    TableDefinition::new("contact_accounts_table");
 
 // nostr event id -> event
 const NOSTR_EVENT_ID_TABLE: TableDefinition<[u8; 32], EventValue> =
@@ -40,7 +39,7 @@ impl<'db> ContactDb<'db> {
                 .open_table(CONTACT_NPUB_TABLE)
                 .expect("failed to open contact npub table");
             write_tx
-                .open_multimap_table(CONTACT_ACCOUNTS_TABLE)
+                .open_table(CONTACT_ACCOUNTS_TABLE)
                 .expect("failed to open contact accounts table");
             write_tx
                 .open_table(NOSTR_EVENT_ID_TABLE)
@@ -157,38 +156,32 @@ impl<'db> ContactDb<'db> {
             .collect()
     }
 
-    pub fn get_account_ids(&self, npub: &PublicKey) -> Vec<AccountId> {
+    pub fn get_account_ids(&self, npub: &PublicKey) -> Option<ContactAccounts> {
         let read_tx = self
             .0
             .begin_read()
             .expect("failed to create read transaction");
         let contact_accounts_table = read_tx
-            .open_multimap_table(CONTACT_ACCOUNTS_TABLE)
+            .open_table(CONTACT_ACCOUNTS_TABLE)
             .expect("failed to open contact accounts table");
         contact_accounts_table
             .get(npub.to_bytes())
             .expect("failed to get contact accounts")
-            .map(|mmv| mmv.expect("failed to get contact account value").value())
-            .collect::<Vec<AccountId>>()
+            .map(|ca| ca.value())
     }
 
-    pub fn set_account_ids(&self, npub: &PublicKey, account_ids: Vec<AccountId>) {
+    pub fn insert_account_ids(&self, npub: &PublicKey, account_ids: ContactAccounts) {
         let write_tx = self
             .0
             .begin_write()
             .expect("failed to create write transaction");
         {
             let mut contact_accounts_table = write_tx
-                .open_multimap_table(CONTACT_ACCOUNTS_TABLE)
+                .open_table(CONTACT_ACCOUNTS_TABLE)
                 .expect("failed to open contact accounts table");
             contact_accounts_table
-                .remove_all(npub.to_bytes())
-                .expect("failed to remove contact account ids");
-            account_ids.iter().for_each(|account_id| {
-                contact_accounts_table
-                    .insert(npub.to_bytes(), account_id)
-                    .expect("failed to insert contact account id");
-            });
+                .insert(npub.to_bytes(), account_ids)
+                .expect("failed to insert contact account ids");
         }
         write_tx
             .commit()

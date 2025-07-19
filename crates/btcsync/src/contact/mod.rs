@@ -5,9 +5,8 @@ pub mod cli;
 pub mod db;
 pub mod types;
 
-use crate::account::types::AccountId;
 use crate::contact::db::ContactDb;
-use crate::contact::types::Contact;
+use crate::contact::types::{Contact, ContactAccounts};
 use aes_gcm_siv::aead::Aead;
 use aes_gcm_siv::{Aes256GcmSiv, Key, KeyInit, Nonce};
 use hmac::Hmac;
@@ -50,12 +49,12 @@ impl<'db> ContactService<'db> {
         self.0.get_contacts()
     }
 
-    pub fn get_account_ids(&self, npub: &PublicKey) -> Vec<AccountId> {
-        self.0.get_account_ids(npub)
+    pub fn get_account_ids(&self, npub: &PublicKey) -> ContactAccounts {
+        self.0.get_account_ids(npub).unwrap_or_default()
     }
 
-    pub fn set_account_ids(&self, npub: &PublicKey, account_ids: Vec<AccountId>) {
-        self.0.set_account_ids(npub, account_ids);
+    pub fn set_account_ids(&self, npub: &PublicKey, account_ids: ContactAccounts) {
+        self.0.insert_account_ids(npub, account_ids);
     }
 
     pub async fn nostr_client(&self, id: &Contact, password: String) -> nostr_sdk::Client {

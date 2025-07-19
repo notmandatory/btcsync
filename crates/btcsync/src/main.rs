@@ -6,7 +6,7 @@ use crate::bitcoin::TxStatus;
 use crate::payment::BtcPaymentService;
 
 use crate::account::AccountService;
-use crate::account::cli::{AccountSubCommand, multi_accounts_input, single_account_input};
+use crate::account::cli::{AccountSubCommand, single_account_input};
 use crate::account::types::{Account, AccountType};
 use crate::catalog::CatalogService;
 use crate::catalog::cli::{CatalogSubCommand, catalog_item_input};
@@ -216,7 +216,7 @@ async fn main() {
                     let existing_account =
                         catalog_service.get_item_account(&contact.npub(), &item.id());
                     let selected_accounts =
-                        single_account_input("valid accounts", accounts, existing_account);
+                        single_account_input("valid accounts", &accounts, existing_account);
                     let account_id = selected_accounts.map(|a| a.id());
                     if let Some(account_id) = account_id {
                         catalog_service.set_item_account(&contact.npub(), &item.id(), &account_id);
@@ -261,6 +261,11 @@ async fn main() {
                 contact_service.insert_contact(&contact);
             }
             ContactSubCommand::Edit => {
+                let id_npubs = contact_service
+                    .get_identities()
+                    .into_iter()
+                    .map(|id| id.npub())
+                    .collect::<Vec<_>>();
                 let contacts = contact_service.get_contacts();
                 let mut contact = contact_input("edit contact", &contacts);
                 // Display name
@@ -268,38 +273,56 @@ async fn main() {
                     string_input("display name", contact.display_name().unwrap_or_default());
                 contact.set_display_name(new_display_name);
                 contact_service.insert_contact(&contact);
-                // TODO separately select optional asset and optional liability accounts
                 // GL Accounts
-                let accounts = account_service
-                    .get_accounts()
-                    .into_iter()
-                    .filter(|a| {
-                        [AccountType::Asset, AccountType::Liability].contains(a.account_type())
-                    })
-                    .collect();
-                let existing_accounts = contact_service.get_account_ids(&contact.npub());
-                let selected_accounts =
-                    multi_accounts_input("valid accounts", accounts, existing_accounts);
-                let account_ids = selected_accounts.iter().map(|a| a.id()).collect::<Vec<_>>();
-                contact_service.set_account_ids(&contact.npub(), account_ids);
+                // don't set accounts for my id since needed accounts are found in contacts
+                // and in bank and wallet configs
+                if !id_npubs.contains(&contact.npub()) {
+                    let all_accounts = account_service.get_accounts();
+                    let asset_accounts: Vec<Account> = all_accounts
+                        .iter()
+                        .filter(|a| a.account_type() == &AccountType::Asset)
+                        .cloned()
+                        .collect();
+                    let liability_accounts: Vec<Account> = all_accounts
+                        .iter()
+                        .filter(|a| a.account_type() == &AccountType::Liability)
+                        .cloned()
+                        .collect();
+                    let mut existing_accounts = contact_service.get_account_ids(&contact.npub());
+
+                    let selected_asset_account = single_account_input(
+                        "asset account",
+                        &asset_accounts,
+                        existing_accounts.asset_account_id(),
+                    );
+                    let asset_account_id = selected_asset_account.map(|a| a.id());
+                    existing_accounts.set_asset_account_id(asset_account_id);
+                    let selected_liability_account = single_account_input(
+                        "liability account",
+                        &liability_accounts,
+                        existing_accounts.liability_account_id(),
+                    );
+                    let liability_account_id = selected_liability_account.map(|a| a.id());
+                    existing_accounts.set_liability_account_id(liability_account_id);
+
+                    contact_service.set_account_ids(&contact.npub(), existing_accounts);
+                }
             }
             ContactSubCommand::List => {
                 println!("Contact Summary");
                 for contact in contact_service.get_contacts() {
                     let account_ids = contact_service.get_account_ids(&contact.npub());
-                    let accounts: String = if !account_ids.is_empty() {
-                        account_ids
-                            .iter()
-                            .map(|a_id| {
-                                let account = account_service
-                                    .get_account(a_id)
-                                    .expect("failed to get account");
-                                format!(" {} ({})", account.number(), account.account_type())
-                            })
-                            .collect()
-                    } else {
-                        "No accounts".to_string()
-                    };
+                    let asset_account = account_ids
+                        .asset_account_id()
+                        .and_then(|aid| account_service.get_account(&aid))
+                        .map(|a| format!("asset account: {}", a.number()))
+                        .unwrap_or("no asset account".to_string());
+                    let liability_account = account_ids
+                        .liability_account_id()
+                        .and_then(|aid| account_service.get_account(&aid))
+                        .map(|a| format!("liability account: {}", a.number()))
+                        .unwrap_or("no liability account".to_string());
+                    let accounts: String = format!(" {}, {}", asset_account, liability_account);
                     println!(
                         "Name: {}, npub: {}, {}",
                         contact.name(),
