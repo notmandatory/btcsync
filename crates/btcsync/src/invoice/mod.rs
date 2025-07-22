@@ -311,6 +311,8 @@ impl<'db> InvoiceService<'db> {
             );
             invoice_entries.push(offset_entry);
             self.account_service.insert_entries(&invoice_entries);
+            self.db
+                .insert_ar_invoice_account_entries(&invoice, &invoice_entries);
             invoice.set_status(Posted);
             self.db.insert_ap_invoice(&invoice);
         }
@@ -367,7 +369,7 @@ impl<'db> InvoiceService<'db> {
                 )
             })
             .collect::<Vec<AccountEntry>>();
-        // TODO insert entry id to ar invoice mapping
+
         let offset_entry = AccountEntry::new(
             seller_liability_account.id(),
             invoice.date(),
@@ -377,6 +379,8 @@ impl<'db> InvoiceService<'db> {
         );
         invoice_entries.push(offset_entry);
         self.account_service.insert_entries(&invoice_entries);
+        self.db
+            .insert_ap_invoice_account_entries(&invoice, &invoice_entries);
         invoice.set_status(Posted);
         self.db.insert_ap_invoice(&invoice);
     }

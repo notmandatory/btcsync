@@ -1,7 +1,7 @@
 // Copyright (c) 2025 BTCSync Contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use crate::account::types::AccountEntryId;
+use crate::account::types::{AccountEntry, AccountEntryId};
 use crate::contact::db::NPubBytes;
 use crate::invoice::types::{Invoice, InvoiceId};
 use bdk_wallet::bitcoin::Address;
@@ -97,7 +97,7 @@ impl<'db> InvoiceDb<'db> {
                     .insert(&address.to_string(), (seller_id.to_bytes(), invoice_id))
                     .expect("failed to insert invoice btc address");
             });
-        };
+        }
         write_tx
             .commit()
             .expect("failed to commit new invoice transaction");
@@ -219,6 +219,92 @@ impl<'db> InvoiceDb<'db> {
                 .expect("failed to get ar invoice id")
                 .map(|invoice| invoice.value())
         })
+    }
+
+    pub fn insert_ar_invoice_account_entries(
+        &self,
+        invoice: &Invoice,
+        entries: &Vec<AccountEntry>,
+    ) {
+        self.insert_invoice_account_entries(invoice, entries, ACCOUNT_ENTRY_AR_INVOICE_TABLE);
+    }
+
+    pub fn insert_ap_invoice_account_entries(
+        &self,
+        invoice: &Invoice,
+        entries: &Vec<AccountEntry>,
+    ) {
+        self.insert_invoice_account_entries(invoice, entries, ACCOUNT_ENTRY_AP_INVOICE_TABLE);
+    }
+
+    fn insert_invoice_account_entries(
+        &self,
+        invoice: &Invoice,
+        entries: &Vec<AccountEntry>,
+        table: TableDefinition<AccountEntryId, (NPubBytes, InvoiceId)>,
+    ) {
+        let write_tx = self
+            .0
+            .begin_write()
+            .expect("failed to begin write transaction");
+        {
+            let mut invoice_account_entries_table = write_tx
+                .open_table(table)
+                .expect("failed to open invoice account table");
+            let seller_npub = invoice.seller_npub().to_bytes();
+            let invoice_id = invoice.id();
+            for entry in entries {
+                invoice_account_entries_table
+                    .insert(entry.id(), (seller_npub, invoice_id))
+                    .expect("failed to insert invoice account entry");
+            }
+        }
+        write_tx
+            .commit()
+            .expect("failed to commit new invoice account entries transaction");
+    }
+
+    pub fn get_ar_invoice_for_account_entry(&self, entry_id: &AccountEntryId) {
+        self.get_invoice_for_account_entry(
+            entry_id,
+            ACCOUNT_ENTRY_AR_INVOICE_TABLE,
+            AR_INVOICE_ID_TABLE,
+        );
+    }
+
+    pub fn get_ap_invoice_for_account_entry(&self, entry_id: &AccountEntryId) {
+        self.get_invoice_for_account_entry(
+            entry_id,
+            ACCOUNT_ENTRY_AP_INVOICE_TABLE,
+            AP_INVOICE_ID_TABLE,
+        );
+    }
+
+    fn get_invoice_for_account_entry(
+        &self,
+        entry_id: &AccountEntryId,
+        entry_table: TableDefinition<AccountEntryId, (NPubBytes, InvoiceId)>,
+        invoice_table: TableDefinition<(NPubBytes, InvoiceId), Invoice>,
+    ) -> Option<Invoice> {
+        let read_tx = self
+            .0
+            .begin_write()
+            .expect("failed to begin write transaction");
+        let invoice_account_entries_table = read_tx
+            .open_table(entry_table)
+            .expect("failed to open invoice account table");
+        let invoice_id = invoice_account_entries_table
+            .get(entry_id)
+            .expect("failed to get invoice id by account entry id")
+            .map(|id| id.value())
+            .expect("account entry not found");
+        let invoice_id_table = read_tx
+            .open_table(invoice_table)
+            .expect("failed to open invoice table");
+        invoice_id_table
+            .get(invoice_id)
+            .expect("failed to get invoice by id")
+            .map(|invoice| invoice.value())
     }
 }
 
