@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use crate::account::db::AccountDb;
-use crate::account::types::{Account, AccountId, AccountNumber, Entry};
+use crate::account::types::{Account, AccountEntry, AccountId, AccountNumber};
 use redb::Database;
+use rust_decimal::Decimal;
 
 pub mod cli;
 mod db;
@@ -32,15 +33,18 @@ impl<'db> AccountService<'db> {
         self.0.get_accounts()
     }
 
-    pub fn insert_entry(&self, entry: &Entry) {
-        self.0.insert_entry(entry)
+    pub fn insert_entries(&self, entries: &Vec<AccountEntry>) {
+        // TODO verify entries are balanced
+        let balance: Decimal = entries.iter().map(|e| e.amount()).sum();
+        assert!(balance.is_zero());
+        self.0.insert_entries(entries)
     }
 
-    pub fn get_entries(&self) -> Vec<Entry> {
+    pub fn get_entries(&self) -> Vec<AccountEntry> {
         self.0.get_entries()
     }
 
-    pub fn get_account_entries(&self, account_id: AccountId) -> Vec<Entry> {
+    pub fn get_account_entries(&self, account_id: AccountId) -> Vec<AccountEntry> {
         self.0.get_account_entries(account_id)
     }
 }

@@ -80,16 +80,11 @@ impl<'db> BtcPaymentService<'db> {
                                     todo!()
                                 }
                             };
-                            dbg!(&total);
-                            dbg!(&percent);
-                            dbg!(&rate);
                             let btc_amount =
                                 ((total * (percent / Decimal::from(100))) / rate).round_dp(8);
-                            dbg!(&btc_amount);
                             let btc_amount = btc_amount
                                 .to_f64()
                                 .expect("error converting decimal btc amount to f64");
-                            dbg!(&btc_amount);
                             let amount = Amount::from_btc(btc_amount)
                                 .expect("error converting f64 btc amount to amount");
                             Some((address.script_pubkey(), amount))
@@ -109,7 +104,8 @@ impl<'db> BtcPaymentService<'db> {
             .iter()
             .map(|invoice| (invoice.seller_npub(), invoice.id()))
             .collect();
-        let payment = BtcPayment::new(wallet_name, date, psbt, ap_invoice_ids);
+        let mut payment = BtcPayment::new(wallet_name, date, ap_invoice_ids);
+        payment.set_psbt(psbt);
         self.db.insert_btc_payment(&payment);
         payment
     }

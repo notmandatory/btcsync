@@ -6,16 +6,21 @@ mod db;
 pub mod types;
 
 use crate::account::AccountService;
+use crate::account::types::{Account, AccountEntry, AccountType, SourceModule};
 use crate::catalog::CatalogService;
 use crate::contact::ContactService;
 use crate::contact::types::Contact;
+use crate::invoice::types::InvoiceItem;
+use crate::invoice::types::Status::Posted;
 pub use crate::invoice::types::{Invoice, InvoiceId};
 use bdk_wallet::bitcoin::Address;
 use db::InvoiceDb;
 use nostr_sdk::prelude::Events;
 use nostr_sdk::{PublicKey, ToBech32};
 use redb::Database;
+use rust_decimal::Decimal;
 use std::collections::HashMap;
+use std::ops::Neg;
 use std::time::Duration;
 use types::Status::Sent;
 
@@ -171,17 +176,19 @@ impl<'db> InvoiceService<'db> {
         }
     }
 
-    pub fn summary(&self, contact_service: &'db ContactService<'db>, invoice: &Invoice) {
-        let seller_name = contact_service
+    pub fn summary(&self, invoice: &Invoice) {
+        let seller_name = self
+            .contact_service
             .get_contact(&invoice.seller_npub())
             .map(|s| s.name())
             .unwrap_or_else(|| "Unknown".to_string());
-        let buyer_name = contact_service
+        let buyer_name = self
+            .contact_service
             .get_contact(&invoice.buyer_npub())
             .map(|b| b.name())
             .unwrap_or_else(|| "Unknown".to_string());
         println!(
-            "{}, Status:{:?}, Seller: {}, Buyer:{}, Date:{}, Due Date:{}, Total: {}",
+            "{}, Status:{:?}, Seller:{}, Buyer:{}, Date:{}, Due Date:{}, Total: {}",
             invoice.id(),
             invoice.status(),
             seller_name,
@@ -190,5 +197,187 @@ impl<'db> InvoiceService<'db> {
             invoice.due_date().date_naive(),
             invoice.total()
         )
+    }
+
+    pub fn post_ar(&self, invoice: &mut Invoice) {
+        let is_ar_invoice = self
+            .contact_service
+            .get_identities()
+            .iter()
+            .map(|c| c.npub())
+            .find(|npub| npub == &invoice.seller_npub())
+            .is_some();
+        assert!(is_ar_invoice);
+        if is_ar_invoice {
+            // verify buyer and items have required account information
+            let buyer_asset_account = self
+                .contact_service
+                .get_account_ids(&invoice.buyer_npub())
+                .asset_account_id()
+                .and_then(|a_id| self.account_service.get_account(&a_id))
+                .expect("buyer asset account not found");
+            assert_eq!(buyer_asset_account.account_type(), &AccountType::Asset);
+            let item_accounts = invoice
+                .items()
+                .iter()
+                .map(|item| {
+                    let catalog_item_id = item.catalog_item().id();
+                    let catalog_item_account = self
+                        .catalog_service
+                        .get_item_account(&invoice.seller_npub(), &catalog_item_id)
+                        .and_then(|a_id| self.account_service.get_account(&a_id))
+                        .expect("catalog item account not found");
+                    assert_eq!(catalog_item_account.account_type(), &AccountType::Revenue);
+                    (item.clone(), catalog_item_account)
+                })
+                .collect::<Vec<(InvoiceItem, Account)>>();
+            let mut total_amount = Decimal::ZERO;
+            let mut invoice_entries = item_accounts
+                .iter()
+                .map(|(invoice_item, account)| {
+                    let item_amount =
+                        invoice_item.quantity() * invoice_item.catalog_item().unit_price();
+                    total_amount += item_amount;
+                    AccountEntry::new(
+                        account.id(),
+                        invoice.date(),
+                        item_amount.neg(),
+                        invoice_item.catalog_item().description().to_string(),
+                        SourceModule::ArInvoice,
+                    )
+                })
+                .collect::<Vec<AccountEntry>>();
+            // TODO insert entry id to ar invoice mapping
+            let offset_entry = AccountEntry::new(
+                buyer_asset_account.id(),
+                invoice.date(),
+                total_amount,
+                format!("AR invoice {}", invoice.id()),
+                SourceModule::ArInvoice,
+            );
+            invoice_entries.push(offset_entry);
+            self.account_service.insert_entries(&invoice_entries);
+            invoice.set_status(Posted);
+            self.db.insert_ar_invoice(&invoice);
+        } else {
+            // verify seller and items have required account information
+            let seller_liability_account = self
+                .contact_service
+                .get_account_ids(&invoice.seller_npub())
+                .liability_account_id()
+                .and_then(|a_id| self.account_service.get_account(&a_id))
+                .expect("seller liability account not found");
+            assert_eq!(
+                seller_liability_account.account_type(),
+                &AccountType::Liability
+            );
+            let item_accounts = invoice
+                .items()
+                .iter()
+                .map(|item| {
+                    let catalog_item_id = item.catalog_item().id();
+                    let catalog_item_account = self
+                        .catalog_service
+                        .get_item_account(&invoice.seller_npub(), &catalog_item_id)
+                        .and_then(|a_id| self.account_service.get_account(&a_id))
+                        .expect("catalog item account not found");
+                    assert_eq!(catalog_item_account.account_type(), &AccountType::Expense);
+                    (item.clone(), catalog_item_account)
+                })
+                .collect::<Vec<(InvoiceItem, Account)>>();
+            let mut total_amount = Decimal::ZERO;
+            let mut invoice_entries = item_accounts
+                .iter()
+                .map(|(invoice_item, account)| {
+                    let item_amount =
+                        invoice_item.quantity() * invoice_item.catalog_item().unit_price();
+                    total_amount += item_amount;
+                    AccountEntry::new(
+                        account.id(),
+                        invoice.date(),
+                        item_amount,
+                        invoice_item.catalog_item().description().to_string(),
+                        SourceModule::ApInvoice,
+                    )
+                })
+                .collect::<Vec<AccountEntry>>();
+            // TODO insert entry id to ar invoice mapping
+            let offset_entry = AccountEntry::new(
+                seller_liability_account.id(),
+                invoice.date(),
+                total_amount.neg(),
+                format!("AP invoice {}", invoice.id()),
+                SourceModule::ApInvoice,
+            );
+            invoice_entries.push(offset_entry);
+            self.account_service.insert_entries(&invoice_entries);
+            invoice.set_status(Posted);
+            self.db.insert_ap_invoice(&invoice);
+        }
+    }
+
+    pub fn post_ap(&self, invoice: &mut Invoice) {
+        let is_ap_invoice = self
+            .contact_service
+            .get_identities()
+            .iter()
+            .map(|c| c.npub())
+            .find(|npub| npub == &invoice.buyer_npub())
+            .is_some();
+        assert!(is_ap_invoice);
+
+        // verify seller and items have required account information
+        let seller_liability_account = self
+            .contact_service
+            .get_account_ids(&invoice.seller_npub())
+            .liability_account_id()
+            .and_then(|a_id| self.account_service.get_account(&a_id))
+            .expect("seller liability account not found");
+        assert_eq!(
+            seller_liability_account.account_type(),
+            &AccountType::Liability
+        );
+        let item_accounts = invoice
+            .items()
+            .iter()
+            .map(|item| {
+                let catalog_item_id = item.catalog_item().id();
+                let catalog_item_account = self
+                    .catalog_service
+                    .get_item_account(&invoice.seller_npub(), &catalog_item_id)
+                    .and_then(|a_id| self.account_service.get_account(&a_id))
+                    .expect("catalog item account not found");
+                assert_eq!(catalog_item_account.account_type(), &AccountType::Expense);
+                (item.clone(), catalog_item_account)
+            })
+            .collect::<Vec<(InvoiceItem, Account)>>();
+        let mut total_amount = Decimal::ZERO;
+        let mut invoice_entries = item_accounts
+            .iter()
+            .map(|(invoice_item, account)| {
+                let item_amount =
+                    invoice_item.quantity() * invoice_item.catalog_item().unit_price();
+                total_amount += item_amount;
+                AccountEntry::new(
+                    account.id(),
+                    invoice.date(),
+                    item_amount,
+                    invoice_item.catalog_item().description().to_string(),
+                    SourceModule::ApInvoice,
+                )
+            })
+            .collect::<Vec<AccountEntry>>();
+        // TODO insert entry id to ar invoice mapping
+        let offset_entry = AccountEntry::new(
+            seller_liability_account.id(),
+            invoice.date(),
+            total_amount.neg(),
+            format!("AP invoice {}", invoice.id()),
+            SourceModule::ApInvoice,
+        );
+        invoice_entries.push(offset_entry);
+        self.account_service.insert_entries(&invoice_entries);
+        invoice.set_status(Posted);
+        self.db.insert_ap_invoice(&invoice);
     }
 }

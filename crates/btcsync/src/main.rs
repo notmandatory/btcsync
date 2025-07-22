@@ -25,7 +25,8 @@ use crate::cost_basis::types::{BtcBuy, CostBasisMethod, ExchangeRate};
 use crate::cost_basis::{calc_btc_sell_by_lots_average, calc_btc_sell_by_lots_in_order};
 use crate::invoice::InvoiceService;
 use crate::invoice::cli::{InvoiceSubCommand, ap_invoice_input, select_invoices_input};
-use crate::invoice::types::Status::{BtcConfirmed, BtcConfirming};
+use crate::invoice::types::PaymentMethod;
+use crate::invoice::types::Status::{BtcConfirmed, BtcConfirming, New, Posted};
 use crate::payment::cli::PaymentSubCommand;
 use bdk_bitcoind_rpc::Emitter;
 use bdk_bitcoind_rpc::bitcoincore_rpc::{Auth, Client, RpcApi};
@@ -163,7 +164,27 @@ async fn main() {
     match cli_opts.subcommand {
         CliSubCommand::Account(command) => match command {
             AccountSubCommand::Details => {
-                todo!()
+                let mut entries = account_service.get_entries();
+                entries.sort_by_key(|e| {
+                    let account = account_service
+                        .get_account(&e.account_id())
+                        .expect("failed to get account");
+                    account.number()
+                });
+                for entry in entries {
+                    let account = account_service
+                        .get_account(&entry.account_id())
+                        .expect("missing account");
+                    println!(
+                        "{}\t{}\t{:8.2}\t'{}', {:?}",
+                        account.number(),
+                        //account.description(),
+                        entry.date().format("%Y-%m-%d"),
+                        entry.amount(),
+                        entry.description(),
+                        entry.source(),
+                    );
+                }
             }
             AccountSubCommand::Add => {
                 todo!()
@@ -204,15 +225,24 @@ async fn main() {
                     item.set_description(new_description);
                     catalog_service.insert_item(&item);
 
-                    // TODO filter accounts for id (only revenue) vs seller (only expense)
                     // GL Accounts
+                    let is_seller = contact_service
+                        .get_identities()
+                        .iter()
+                        .map(|c| c.npub())
+                        .find(|npub| npub == &contact.npub())
+                        .is_some();
+                    let account_type = if is_seller {
+                        AccountType::Revenue
+                    } else {
+                        AccountType::Expense
+                    };
                     let accounts = account_service
                         .get_accounts()
                         .into_iter()
-                        .filter(|a| {
-                            [AccountType::Revenue, AccountType::Expense].contains(a.account_type())
-                        })
+                        .filter(|a| a.account_type() == &account_type)
                         .collect();
+
                     let existing_account =
                         catalog_service.get_item_account(&contact.npub(), &item.id());
                     let selected_accounts =
@@ -354,22 +384,56 @@ async fn main() {
                 );
                 invoice_service.insert_ar_invoice(&invoice)
             }
+            InvoiceSubCommand::Post => {
+                println!("AR Invoices");
+                let ar_invoices = invoice_service
+                    .get_ar_invoices()
+                    .into_iter()
+                    .filter(|invoice| invoice.status() == New)
+                    .collect::<Vec<_>>();
+                if !ar_invoices.is_empty() {
+                    let selected_ar_invoices = select_invoices_input(ar_invoices, &contact_service);
+                    for mut ar_invoice in selected_ar_invoices {
+                        invoice_service.post_ar(&mut ar_invoice);
+                    }
+                } else {
+                    println!("No un-posted AR invoices found");
+                }
+                println!("AP Invoices");
+                let ap_invoices = invoice_service
+                    .get_ap_invoices()
+                    .into_iter()
+                    .filter(|invoice| invoice.status() == New)
+                    .collect::<Vec<_>>();
+                if !ap_invoices.is_empty() {
+                    let selected_ap_invoices = select_invoices_input(ap_invoices, &contact_service);
+                    for mut ap_invoice in selected_ap_invoices {
+                        invoice_service.post_ap(&mut ap_invoice);
+                    }
+                } else {
+                    println!("No un-posted ap invoices found");
+                }
+            }
             InvoiceSubCommand::List => {
                 println!("Invoice Summary");
                 println!("== AP invoices ==");
                 for invoice in invoice_service.get_ap_invoices() {
-                    invoice_service.summary(&contact_service, &invoice)
+                    invoice_service.summary(&invoice)
                 }
                 println!("\n== AR invoices ==");
                 for invoice in invoice_service.get_ar_invoices() {
-                    invoice_service.summary(&contact_service, &invoice)
+                    invoice_service.summary(&invoice)
                 }
             }
             InvoiceSubCommand::Details => {
                 todo!()
             }
             InvoiceSubCommand::Send => {
-                let ar_invoices = invoice_service.get_ar_invoices();
+                let ar_invoices = invoice_service
+                    .get_ar_invoices()
+                    .into_iter()
+                    .filter(|invoice| invoice.status() == Posted)
+                    .collect::<Vec<_>>();
                 if !ar_invoices.is_empty() {
                     let invoices = select_invoices_input(ar_invoices, &contact_service);
                     // send AR invoices
@@ -379,7 +443,7 @@ async fn main() {
                         .send_ar_invoices(&id, invoices, password)
                         .await;
                 } else {
-                    println!("No ar invoices found");
+                    println!("No posted but not sent AR invoices found");
                 }
             }
             InvoiceSubCommand::Sync => {
@@ -395,17 +459,29 @@ async fn main() {
                 todo!()
             }
             PaymentSubCommand::New => {
-                let ap_invoices = invoice_service.get_ap_invoices();
-                let filtered_ap_invoices = ap_invoices
+                let ap_invoices = invoice_service
+                    .get_ap_invoices()
                     .into_iter()
+                    .filter(|inv| inv.status() == Posted)
+                    .filter(|inv| {
+                        inv.payment_methods()
+                            .iter()
+                            .filter(|pm| match pm {
+                                PaymentMethod::Bitcoin { .. } => true,
+                                PaymentMethod::Wire { .. } => false,
+                            })
+                            .next()
+                            .is_some()
+                    })
                     .filter(|inv| {
                         btc_payment_service
                             .get_payment_for_invoice(inv.seller_npub(), inv.id())
                             .is_none()
                     })
                     .collect::<Vec<_>>();
-                if !filtered_ap_invoices.is_empty() {
-                    let invoices = select_invoices_input(filtered_ap_invoices, &contact_service);
+
+                if !ap_invoices.is_empty() {
+                    let invoices = select_invoices_input(ap_invoices, &contact_service);
                     let wallet_name = wallet_name_input(&wallets);
                     let wallet = wallets.get_mut(&wallet_name).unwrap();
                     let fee_rate = u32_input("fee rate", 1, 200);
@@ -431,7 +507,7 @@ async fn main() {
                     pay.id(),
                     pay.status(),
                     pay.date(),
-                    pay.tx_fee()
+                    pay.tx_fee().expect("missing psbt")
                 );
             }),
         },

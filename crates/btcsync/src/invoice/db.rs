@@ -1,6 +1,7 @@
 // Copyright (c) 2025 BTCSync Contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+use crate::account::types::AccountEntryId;
 use crate::contact::db::NPubBytes;
 use crate::invoice::types::{Invoice, InvoiceId};
 use bdk_wallet::bitcoin::Address;
@@ -22,6 +23,14 @@ const AR_INVOICE_ID_TABLE: TableDefinition<(NPubBytes, InvoiceId), Invoice> =
 // address -> seller, number
 const AR_INVOICE_BTC_ADDRESS_TABLE: TableDefinition<String, (NPubBytes, InvoiceId)> =
     TableDefinition::new("ar_invoice_btc_address_table");
+
+// account entry id -> ap invoice id
+const ACCOUNT_ENTRY_AP_INVOICE_TABLE: TableDefinition<AccountEntryId, (NPubBytes, InvoiceId)> =
+    TableDefinition::new("account_entry_ap_invoice_table");
+
+// account entry id -> ap invoice id
+const ACCOUNT_ENTRY_AR_INVOICE_TABLE: TableDefinition<AccountEntryId, (NPubBytes, InvoiceId)> =
+    TableDefinition::new("account_entry_ar_invoice_table");
 
 pub(super) struct InvoiceDb<'db>(&'db Database);
 

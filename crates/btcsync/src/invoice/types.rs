@@ -52,15 +52,17 @@ pub struct Invoice {
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Copy, Clone)]
 pub enum Status {
     New,
-    // sent from seller to buyer
+    /// Posted to gl accounts.
+    Posted,
+    /// Sent from seller to buyer via Nostr.
     Sent,
-    // buyer received and send ack to seller
+    /// Buyer received and send ACK to seller via Nostr.
     Received,
-    // btc payment seen with less than 6 confirmations
+    /// BTC payment seen with less than 6 confirmations
     BtcConfirming,
-    // btc payment confirmed with 6 or more confirmations
+    /// BTC payment confirmed with six or more confirmations.
     BtcConfirmed,
-    // seller voided
+    /// Seller voided invoice.
     Void,
 }
 

@@ -4,6 +4,7 @@
 use crate::invoice::InvoiceId;
 use crate::ulid_id;
 use bdk_bitcoind_rpc::bitcoincore_rpc::bitcoin::{Amount, Psbt};
+use bdk_wallet::bitcoin::Transaction;
 use chrono::{DateTime, Utc};
 use nostr_sdk::PublicKey;
 use redb_derive::RedbSerdeValue;
@@ -24,8 +25,10 @@ pub struct BtcPayment {
     wallet_name: String,
     // payment date and time
     date: DateTime<Utc>,
-    // partially or fully signed transaction
-    psbt: Psbt,
+    // partially or fully signed transaction, not finalized
+    psbt: Option<Psbt>,
+    // transaction created by finalized psbt and/or broadcast to btc network
+    btc_tx: Option<Transaction>,
     // seller and invoice ids for ap invoices being paid
     ap_invoice_ids: Vec<(PublicKey, InvoiceId)>,
 }
@@ -34,7 +37,6 @@ impl BtcPayment {
     pub fn new(
         wallet_name: String,
         date: DateTime<Utc>,
-        psbt: Psbt,
         ap_invoice_ids: Vec<(PublicKey, InvoiceId)>,
     ) -> BtcPayment {
         BtcPayment {
@@ -42,9 +44,18 @@ impl BtcPayment {
             status: Status::New,
             wallet_name,
             date,
-            psbt,
+            psbt: None,
+            btc_tx: None,
             ap_invoice_ids,
         }
+    }
+
+    pub fn set_psbt(&mut self, psbt: Psbt) {
+        self.psbt = Some(psbt);
+    }
+
+    pub fn set_btc_tx(&mut self, btc_tx: Transaction) {
+        self.btc_tx = Some(btc_tx);
     }
 
     pub fn id(&self) -> &BtcPaymentId {
@@ -63,19 +74,23 @@ impl BtcPayment {
         &self.date
     }
 
-    pub fn psbt(&self) -> &Psbt {
-        &self.psbt
+    pub fn psbt(&self) -> Option<Psbt> {
+        self.psbt.clone()
+    }
+
+    pub fn btc_tx(&self) -> Option<Transaction> {
+        self.btc_tx.clone()
     }
 
     pub fn ap_invoice_ids(&self) -> &Vec<(PublicKey, InvoiceId)> {
         &self.ap_invoice_ids
     }
 
-    pub fn tx_fee(&self) -> Amount {
+    pub fn tx_fee(&self) -> Option<Amount> {
         self.psbt
-            .fee()
-            .expect("could not get fee from psbt")
-            .clone()
+            .iter()
+            .map(|psbt| psbt.fee().expect("could not get fee from psbt"))
+            .next()
     }
 }
 

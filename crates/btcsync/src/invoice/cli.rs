@@ -18,7 +18,6 @@ use dialoguer::theme::ColorfulTheme;
 use dialoguer::{Confirm, MultiSelect, Select};
 use rust_decimal::Decimal;
 use rust_decimal::prelude::FromPrimitive;
-use std::fmt::Display;
 
 /// Invoice sub-commands.
 #[derive(Debug, Subcommand, Clone, PartialEq)]
@@ -35,6 +34,8 @@ pub enum InvoiceSubCommand {
     List,
     /// Sync invoices with nostr relays
     Sync,
+    /// Post invoices to gl accounts
+    Post,
 }
 
 pub fn ap_invoice_input<AF, BF>(
@@ -104,48 +105,63 @@ pub fn ap_invoice_memo_input(invoice: &mut Invoice) {
     }
 }
 
-struct InvoiceSummary((Invoice, String));
-impl Display for InvoiceSummary {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let date: DateTime<Utc> = self.0.0.id().datetime().into();
-        let date = date.format("%Y-%m-%d").to_string();
-        let date_part = &self.0.0.id().to_string()[..10];
-        let id_part = &self.0.0.id().to_string()[10..];
-        write!(
-            f,
-            "{} {}_{} to buyer: {} total: {}",
-            date,
-            date_part,
-            id_part,
-            self.0.1,
-            self.0.0.total()
-        )
-    }
-}
+// struct InvoiceSummary((Invoice, String));
+// impl Display for InvoiceSummary {
+//     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+//         let date: DateTime<Utc> = self.0.0.id().datetime().into();
+//         let date = date.format("%Y-%m-%d").to_string();
+//         let date_part = &self.0.0.id().to_string()[..10];
+//         let id_part = &self.0.0.id().to_string()[10..];
+//         write!(
+//             f,
+//             "{} {}_{} to buyer: {} total: {}",
+//             date,
+//             date_part,
+//             id_part,
+//             self.0.1,
+//             self.0.0.total()
+//         )
+//     }
+// }
 
 pub fn select_invoices_input(
     invoices: Vec<Invoice>,
     contact_service: &ContactService,
 ) -> Vec<Invoice> {
-    let invoice_nums = invoices
-        .into_iter()
+    let invoice_summaries = invoices
+        .iter()
         .map(|inv| {
+            let seller = contact_service
+                .get_contact(&inv.seller_npub())
+                .expect("invalid seller");
             let buyer = contact_service
                 .get_contact(&inv.buyer_npub())
                 .expect("invalid buyer");
-            InvoiceSummary((inv, buyer.name()))
+            let date: &DateTime<Utc> = &inv.id().datetime().into();
+            let date = date.format("%Y-%m-%d").to_string();
+            let date_part = &inv.id().to_string()[..10];
+            let id_part = &inv.id().to_string()[10..];
+            format!(
+                "{} {}_{} seller: {}, buyer: {}, total: {}",
+                date,
+                date_part,
+                id_part,
+                seller.name(),
+                buyer.name(),
+                inv.total()
+            )
         })
         .collect::<Vec<_>>();
     let selections = MultiSelect::with_theme(&ColorfulTheme::default())
         .with_prompt("invoices")
-        .items(&invoice_nums[..])
+        .items(&invoice_summaries[..])
         .interact()
         .unwrap();
-    invoice_nums
+    invoices
         .into_iter()
         .enumerate()
-        .filter(|(index, _inv_num)| selections.contains(index))
-        .map(|(_index, inv_num)| inv_num.0.0)
+        .filter(|(index, _)| selections.contains(index))
+        .map(|(_, inv)| inv)
         .collect()
 }
 

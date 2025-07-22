@@ -212,31 +212,43 @@ impl PartialOrd for Account {
     }
 }
 
-ulid_id!(EntryId);
+ulid_id!(AccountEntryId);
 
-/// General ledger journal entry.
+/// General ledger account entry.
 #[derive(Serialize, Deserialize, RedbSerdeValue, Debug, Clone, Eq, PartialEq)]
-pub struct Entry {
-    id: EntryId,
+pub struct AccountEntry {
+    id: AccountEntryId,
     /// Ledger account id.
     account_id: AccountId,
     /// Effective date and time.
     date: DateTime<Utc>,
     /// Currency amount.
     amount: Decimal,
+    /// Brief explanation of the entry purpose.
+    description: String,
+    /// Source module
+    source: SourceModule,
 }
 
-impl Entry {
-    pub fn new(account_id: AccountId, date: DateTime<Utc>, amount: Decimal) -> Self {
-        Entry {
-            id: EntryId::new(),
+impl AccountEntry {
+    pub fn new(
+        account_id: AccountId,
+        date: DateTime<Utc>,
+        amount: Decimal,
+        description: String,
+        source: SourceModule,
+    ) -> Self {
+        AccountEntry {
+            id: AccountEntryId::new(),
             account_id,
             date,
             amount,
+            description,
+            source,
         }
     }
 
-    pub fn id(&self) -> EntryId {
+    pub fn id(&self) -> AccountEntryId {
         self.id
     }
 
@@ -251,6 +263,21 @@ impl Entry {
     pub fn amount(&self) -> Decimal {
         self.amount
     }
+
+    pub fn description(&self) -> &str {
+        &self.description
+    }
+
+    pub fn source(&self) -> &SourceModule {
+        &self.source
+    }
+}
+
+#[derive(Serialize, Deserialize, RedbSerdeValue, Debug, Clone, Eq, PartialEq)]
+pub enum SourceModule {
+    ArInvoice,
+    ApInvoice,
+    Payment,
 }
 
 // pub trait Transaction {

@@ -1,7 +1,7 @@
 // Copyright (c) 2025 BTCSync Contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use crate::account::types::{Account, AccountId, AccountNumber, Entry, EntryId};
+use crate::account::types::{Account, AccountEntry, AccountEntryId, AccountId, AccountNumber};
 use redb::{Database, MultimapTableDefinition, ReadableTable, TableDefinition};
 
 const ACCOUNT_ID_TABLE: TableDefinition<AccountId, Account> =
@@ -10,9 +10,10 @@ const ACCOUNT_ID_TABLE: TableDefinition<AccountId, Account> =
 const ACCOUNT_NUMBER_TABLE: TableDefinition<AccountNumber, AccountId> =
     TableDefinition::new("account_number_table");
 
-const ENTRY_ID_TABLE: TableDefinition<EntryId, Entry> = TableDefinition::new("entry_id_table");
+const ENTRY_ID_TABLE: TableDefinition<AccountEntryId, AccountEntry> =
+    TableDefinition::new("entry_id_table");
 
-const ENTRY_ACCOUNT_TABLE: MultimapTableDefinition<AccountId, EntryId> =
+const ENTRY_ACCOUNT_TABLE: MultimapTableDefinition<AccountId, AccountEntryId> =
     MultimapTableDefinition::new("entry_account_table");
 
 pub(super) struct AccountDb<'db>(&'db Database);
@@ -128,33 +129,35 @@ impl<'db> AccountDb<'db> {
         accounts
     }
 
-    // insert new entry, fail if entry already exists
-    pub fn insert_entry(&self, entry: &Entry) {
+    // insert new entries, fail if entry already exists
+    pub fn insert_entries(&self, entries: &Vec<AccountEntry>) {
         let write_tx = self
             .0
             .begin_write()
             .expect("failed to begin write transaction");
         {
-            let entry_id = entry.id();
-            let mut entry_id_table = write_tx
-                .open_table(ENTRY_ID_TABLE)
-                .expect("failed to open entry id table");
-            let mut entry_account_table = write_tx
-                .open_multimap_table(ENTRY_ACCOUNT_TABLE)
-                .expect("failed to open entry account table");
-            let found = entry_id_table
-                .insert(entry_id, entry)
-                .expect("failed to insert entry")
-                .map(|e| e.value());
-            assert!(
-                found.is_none(),
-                "entry already exists and can not be changed"
-            );
-            // insert entry reference tables
-            let found = entry_account_table
-                .insert(entry.account_id(), entry.id())
-                .expect("failed to insert account id -> entry id");
-            assert!(!found, "account id -> entry id should not already exist");
+            for entry in entries {
+                let entry_id = entry.id();
+                let mut entry_id_table = write_tx
+                    .open_table(ENTRY_ID_TABLE)
+                    .expect("failed to open entry id table");
+                let mut entry_account_table = write_tx
+                    .open_multimap_table(ENTRY_ACCOUNT_TABLE)
+                    .expect("failed to open entry account table");
+                let found = entry_id_table
+                    .insert(entry_id, entry)
+                    .expect("failed to insert entry")
+                    .map(|e| e.value());
+                assert!(
+                    found.is_none(),
+                    "entry already exists and can not be changed"
+                );
+                // insert entry reference tables
+                let found = entry_account_table
+                    .insert(entry.account_id(), entry.id())
+                    .expect("failed to insert account id -> entry id");
+                assert!(!found, "account id -> entry id should not already exist");
+            }
         };
         write_tx
             .commit()
@@ -162,7 +165,7 @@ impl<'db> AccountDb<'db> {
     }
 
     // TODO should take a date range
-    pub fn get_entries(&self) -> Vec<Entry> {
+    pub fn get_entries(&self) -> Vec<AccountEntry> {
         let read_tx = self
             .0
             .begin_read()
@@ -178,7 +181,7 @@ impl<'db> AccountDb<'db> {
     }
 
     // TODO should take a date range
-    pub fn get_account_entries(&self, account_id: AccountId) -> Vec<Entry> {
+    pub fn get_account_entries(&self, account_id: AccountId) -> Vec<AccountEntry> {
         let read_tx = self
             .0
             .begin_read()

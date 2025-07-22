@@ -64,7 +64,11 @@ impl<'db> BtcPaymentDb<'db> {
                 .expect("failed to open payment tx table");
             // remove original found tx ids and ap invoices
             if let Some(found) = &found {
-                let found_txid = found.psbt().unsigned_tx.compute_txid();
+                let found_txid = found
+                    .psbt()
+                    .expect("psbt is missing")
+                    .unsigned_tx
+                    .compute_txid();
                 payment_tx_table
                     .remove(&found_txid.to_string())
                     .expect("failed to remove txid");
@@ -80,7 +84,12 @@ impl<'db> BtcPaymentDb<'db> {
             // re-insert associated btc tx id for payment psbt
             payment_tx_table
                 .insert(
-                    &btc_payment.psbt().unsigned_tx.compute_txid().to_string(),
+                    &btc_payment
+                        .psbt()
+                        .expect("psbt is missing")
+                        .unsigned_tx
+                        .compute_txid()
+                        .to_string(),
                     btc_payment_id,
                 )
                 .expect("failed to insert btc payment txid");
