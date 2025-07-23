@@ -7,7 +7,7 @@ use crate::payment::BtcPaymentService;
 
 use crate::account::AccountService;
 use crate::account::cli::{AccountSubCommand, single_account_input};
-use crate::account::types::{Account, AccountType};
+use crate::account::types::{Account, AccountType, SourceModule};
 use crate::catalog::CatalogService;
 use crate::catalog::cli::{CatalogSubCommand, catalog_item_input};
 use crate::catalog::types::CatalogItem;
@@ -26,7 +26,7 @@ use crate::cost_basis::{calc_btc_sell_by_lots_average, calc_btc_sell_by_lots_in_
 use crate::invoice::InvoiceService;
 use crate::invoice::cli::{InvoiceSubCommand, ap_invoice_input, select_invoices_input};
 use crate::invoice::types::PaymentMethod;
-use crate::invoice::types::Status::{BtcConfirmed, BtcConfirming, New, Posted};
+use crate::invoice::types::Status::{BtcConfirmed, BtcConfirming, New, Posted, Sent};
 use crate::payment::cli::PaymentSubCommand;
 use bdk_bitcoind_rpc::Emitter;
 use bdk_bitcoind_rpc::bitcoincore_rpc::{Auth, Client, RpcApi};
@@ -177,14 +177,25 @@ async fn main() {
                     let account = account_service
                         .get_account(&entry.account_id())
                         .expect("missing account");
+                    let invoice_info = match entry.source() {
+                        SourceModule::ArInvoice => invoice_service
+                            .get_ar_invoice_for_account_entry(&entry.id())
+                            .map(|inv| format!("{}, {:?}", inv.id(), inv.status())),
+                        SourceModule::ApInvoice => invoice_service
+                            .get_ap_invoice_for_account_entry(&entry.id())
+                            .map(|inv| format!("{}, {:?}", inv.id(), inv.status())),
+                        SourceModule::Payment => None,
+                    }
+                    .unwrap_or_default();
                     println!(
-                        "{}\t{}\t{:8.2}\t'{}', {:?}",
+                        "{}\t{}\t{:8.2}\t'{}', {:?} {}",
                         account.number(),
                         //account.description(),
                         entry.date().format("%Y-%m-%d"),
                         entry.amount(),
                         entry.description(),
                         entry.source(),
+                        invoice_info,
                     );
                 }
             }
@@ -405,7 +416,7 @@ async fn main() {
                 let ap_invoices = invoice_service
                     .get_ap_invoices()
                     .into_iter()
-                    .filter(|invoice| invoice.status() == New)
+                    .filter(|invoice| invoice.status() == Sent)
                     .collect::<Vec<_>>();
                 if !ap_invoices.is_empty() {
                     let selected_ap_invoices = select_invoices_input(ap_invoices, &contact_service);

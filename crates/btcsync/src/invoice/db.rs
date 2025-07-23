@@ -265,20 +265,20 @@ impl InvoiceDb {
             .expect("failed to commit new invoice account entries transaction");
     }
 
-    pub fn get_ar_invoice_for_account_entry(&self, entry_id: &AccountEntryId) {
+    pub fn get_ar_invoice_for_account_entry(&self, entry_id: &AccountEntryId) -> Option<Invoice> {
         self.get_invoice_for_account_entry(
             entry_id,
             ACCOUNT_ENTRY_AR_INVOICE_TABLE,
             AR_INVOICE_ID_TABLE,
-        );
+        )
     }
 
-    pub fn get_ap_invoice_for_account_entry(&self, entry_id: &AccountEntryId) {
+    pub fn get_ap_invoice_for_account_entry(&self, entry_id: &AccountEntryId) -> Option<Invoice> {
         self.get_invoice_for_account_entry(
             entry_id,
             ACCOUNT_ENTRY_AP_INVOICE_TABLE,
             AP_INVOICE_ID_TABLE,
-        );
+        )
     }
 
     fn get_invoice_for_account_entry(
