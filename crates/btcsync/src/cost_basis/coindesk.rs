@@ -93,6 +93,7 @@ mod test {
     use chrono::Months;
     use redb::Database;
     use std::path::Path;
+    use std::sync::Arc;
 
     #[test]
     #[ignore] // this should go into an integration test suite
@@ -100,7 +101,7 @@ mod test {
         let config = Config::load("test_data/app1/btcsync.toml");
         let db_file = Path::new("test_data/app1/btcsync.redb").to_path_buf();
         let db = Database::open(&db_file).expect("database failed to open");
-        let cost_basis_db = CostBasisDb::new(&db);
+        let cost_basis_db = CostBasisDb::new(Arc::new(db));
         let existing_data = cost_basis_db.get_all_day_open();
         dbg!(&existing_data);
         let date_in_past = Utc::now()

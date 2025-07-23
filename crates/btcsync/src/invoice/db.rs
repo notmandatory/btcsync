@@ -7,6 +7,7 @@ use crate::invoice::types::{Invoice, InvoiceId};
 use bdk_wallet::bitcoin::Address;
 use nostr_sdk::PublicKey;
 use redb::{Database, ReadableTable, TableDefinition};
+use std::sync::Arc;
 
 // invoice ulid -> invoice
 const AP_INVOICE_ID_TABLE: TableDefinition<(NPubBytes, InvoiceId), Invoice> =
@@ -32,10 +33,10 @@ const ACCOUNT_ENTRY_AP_INVOICE_TABLE: TableDefinition<AccountEntryId, (NPubBytes
 const ACCOUNT_ENTRY_AR_INVOICE_TABLE: TableDefinition<AccountEntryId, (NPubBytes, InvoiceId)> =
     TableDefinition::new("account_entry_ar_invoice_table");
 
-pub(super) struct InvoiceDb<'db>(&'db Database);
+pub(super) struct InvoiceDb(Arc<Database>);
 
-impl<'db> InvoiceDb<'db> {
-    pub fn new(db: &'db Database) -> Self {
+impl InvoiceDb {
+    pub fn new(db: Arc<Database>) -> Self {
         // init empty tables so lookups don't fail
         let write_tx = db.begin_write().expect("failed to begin write transaction");
         {
@@ -328,7 +329,7 @@ mod test {
             .into_temp_path()
             .to_path_buf();
         let db = Database::create(temp_db_file).expect("failed to create database");
-        let invoice_db = InvoiceDb::new(&db);
+        let invoice_db = InvoiceDb::new(Arc::new(db));
 
         let seller_keys = Keys::generate();
         let buyer_keys = Keys::generate();
@@ -369,7 +370,7 @@ mod test {
             .into_temp_path()
             .to_path_buf();
         let db = Database::create(temp_db_file).expect("failed to create database");
-        let invoice_db = InvoiceDb::new(&db);
+        let invoice_db = InvoiceDb::new(Arc::new(db));
 
         let seller_keys = Keys::generate();
         let buyer_keys = Keys::generate();
@@ -420,7 +421,7 @@ mod test {
             .into_temp_path()
             .to_path_buf();
         let db = Database::create(temp_db_file).expect("failed to create database");
-        let invoice_db = InvoiceDb::new(&db);
+        let invoice_db = InvoiceDb::new(Arc::new(db));
         let seller_npub = Keys::generate();
         let buyer_npub = Keys::generate();
         let payment_methods = [PaymentMethod::Bitcoin {

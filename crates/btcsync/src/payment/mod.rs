@@ -12,28 +12,29 @@ use crate::invoice::InvoiceService;
 use crate::invoice::types::{Invoice, InvoiceId, PaymentMethod};
 use crate::payment::db::BtcPaymentDb;
 use crate::payment::types::BtcPayment;
+use bdk_redb::Store;
 use bdk_wallet::PersistedWallet;
 use bdk_wallet::bitcoin::{Amount, FeeRate};
-use bdk_wallet::rusqlite::Connection;
 use chrono::Utc;
 use nostr_sdk::PublicKey;
 use redb::Database;
 use rust_decimal::Decimal;
 use rust_decimal::prelude::ToPrimitive;
+use std::sync::Arc;
 
-pub(super) struct BtcPaymentService<'db> {
-    db: BtcPaymentDb<'db>,
-    cost_basis_service: CostBasisService<'db>,
-    contact_service: ContactService<'db>,
-    invoice_service: InvoiceService<'db>,
+pub(super) struct BtcPaymentService {
+    db: BtcPaymentDb,
+    cost_basis_service: CostBasisService,
+    contact_service: ContactService,
+    invoice_service: InvoiceService,
 }
 
-impl<'db> BtcPaymentService<'db> {
-    pub fn new(db: &'db Database) -> Self {
+impl BtcPaymentService {
+    pub fn new(db: Arc<Database>) -> Self {
         BtcPaymentService {
-            db: BtcPaymentDb::new(db),
-            cost_basis_service: CostBasisService::new(db),
-            contact_service: ContactService::new(db),
+            db: BtcPaymentDb::new(db.clone()),
+            cost_basis_service: CostBasisService::new(db.clone()),
+            contact_service: ContactService::new(db.clone()),
             invoice_service: InvoiceService::new(db),
         }
     }
@@ -41,7 +42,7 @@ impl<'db> BtcPaymentService<'db> {
     pub fn new_batch(
         &self,
         config: &Config,
-        wallet: &mut PersistedWallet<Connection>,
+        wallet: &mut PersistedWallet<Store>,
         wallet_name: String,
         fee_rate: FeeRate,
         ap_invoices: Vec<Invoice>,

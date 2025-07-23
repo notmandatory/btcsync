@@ -15,11 +15,12 @@ use chrono::{DateTime, Utc};
 use redb::Database;
 use rust_decimal::Decimal;
 use rust_decimal::prelude::FromPrimitive;
+use std::sync::Arc;
 
-pub(super) struct CostBasisService<'db>(CostBasisDb<'db>);
+pub(super) struct CostBasisService(CostBasisDb);
 
-impl<'db> CostBasisService<'db> {
-    pub fn new(db: &'db Database) -> Self {
+impl CostBasisService {
+    pub fn new(db: Arc<Database>) -> Self {
         CostBasisService(CostBasisDb::new(db))
     }
 
@@ -193,19 +194,20 @@ mod test {
         [(0, buy_0), (1, buy_1), (2, buy_2)].into()
     }
 
-    fn test_database() -> Database {
+    fn test_database() -> Arc<Database> {
         let temp_db_file = NamedTempFile::new()
             .expect("Failed to create named temp file")
             .into_temp_path()
             .to_path_buf();
         // setup database file
-        Database::create(temp_db_file).expect("failed to create database")
+        let db = Database::create(temp_db_file).expect("failed to create database");
+        Arc::new(db)
     }
 
     #[test]
     fn test_btc_sell_fifo() {
         let db = test_database();
-        let cost_basis_db = CostBasisDb::new(&db);
+        let cost_basis_db = CostBasisDb::new(db);
         test_btc_buys().iter().for_each(|(_btc_buy_id, btc_buy)| {
             cost_basis_db.new_btc_buy(btc_buy.clone());
         });
@@ -226,7 +228,7 @@ mod test {
     #[test]
     fn test_btc_sell_lifo() {
         let db = test_database();
-        let cost_basis_db = CostBasisDb::new(&db);
+        let cost_basis_db = CostBasisDb::new(db);
         test_btc_buys().iter().for_each(|(_btc_buy_id, btc_buy)| {
             cost_basis_db.new_btc_buy(btc_buy.clone());
         });
@@ -247,7 +249,7 @@ mod test {
     #[test]
     fn test_btc_sell_average() {
         let db = test_database();
-        let cost_basis_db = CostBasisDb::new(&db);
+        let cost_basis_db = CostBasisDb::new(db);
         test_btc_buys().iter().for_each(|(_btc_buy_id, btc_buy)| {
             cost_basis_db.new_btc_buy(btc_buy.clone());
         });

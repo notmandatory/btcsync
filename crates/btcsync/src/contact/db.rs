@@ -8,6 +8,7 @@ use nostr_sdk::{Event, EventId, PublicKey};
 use redb::{Database, ReadableTable, TableDefinition, WriteTransaction};
 use redb_derive::RedbSerdeValue;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 pub type NPubBytes = [u8; 32];
 type NSecEncryptedBytes = Vec<u8>;
@@ -25,10 +26,10 @@ const CONTACT_ACCOUNTS_TABLE: TableDefinition<NPubBytes, ContactAccounts> =
 const NOSTR_EVENT_ID_TABLE: TableDefinition<[u8; 32], EventValue> =
     TableDefinition::new("nostr_event_table");
 
-pub(super) struct ContactDb<'db>(&'db Database);
+pub(super) struct ContactDb(Arc<Database>);
 
-impl<'db> ContactDb<'db> {
-    pub fn new(db: &'db Database) -> Self {
+impl ContactDb {
+    pub fn new(db: Arc<Database>) -> Self {
         // init empty tables so lookups don't fail
         let write_tx = db.begin_write().expect("failed to begin write transaction");
         {

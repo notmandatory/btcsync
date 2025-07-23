@@ -6,18 +6,19 @@ use crate::catalog::cli::CatalogSubCommand;
 use crate::config::{BankConfig, Config};
 use crate::contact::cli::ContactSubCommand;
 use crate::invoice::cli::InvoiceSubCommand;
-use crate::open_sqlite_connection;
 use crate::payment::cli::PaymentSubCommand;
+use bdk_redb::Store;
 use bdk_wallet::bitcoin::Address;
-use bdk_wallet::rusqlite::Connection;
 use bdk_wallet::{KeychainKind, PersistedWallet};
 use chrono::{DateTime, Local, Utc};
 use clap::{Parser, Subcommand};
 use dialoguer::theme::ColorfulTheme;
 use dialoguer::{Input, Password, Select};
+use redb::Database;
 use rust_decimal::Decimal;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+use std::sync::Arc;
 
 #[derive(PartialEq, Clone, Debug, Parser)]
 #[command(version, about, long_about = None)]
@@ -169,8 +170,8 @@ pub fn bank_input(config: &Config) -> BankConfig {
 }
 
 pub fn wallet_address_input(
-    wallets: &mut HashMap<String, PersistedWallet<Connection>>,
-    data_dir: &Path,
+    wallets: &mut HashMap<String, PersistedWallet<Store>>,
+    db: Arc<Database>,
 ) -> Address {
     let wallet_names = wallets
         .keys()
@@ -179,14 +180,14 @@ pub fn wallet_address_input(
     let wallet_name = string_select_input("Wallet Name", &wallet_names);
     let wallet = wallets.get_mut(&wallet_name).expect("invalid wallet name");
     let address = wallet.reveal_next_address(KeychainKind::External).address;
-    let mut wallet_db = open_sqlite_connection(data_dir, &wallet_name);
+    let mut wallet_db = Store::new(db, wallet_name).expect("failed to create db");
     wallet
         .persist(&mut wallet_db)
         .expect("failed to persist wallet");
     address
 }
 
-pub fn wallet_name_input(wallets: &HashMap<String, PersistedWallet<Connection>>) -> String {
+pub fn wallet_name_input(wallets: &HashMap<String, PersistedWallet<Store>>) -> String {
     let wallet_names = wallets
         .keys()
         .map(|k| k.to_string())

@@ -21,22 +21,23 @@ use redb::Database;
 use rust_decimal::Decimal;
 use std::collections::HashMap;
 use std::ops::Neg;
+use std::sync::Arc;
 use std::time::Duration;
 use types::Status::Sent;
 
-pub(super) struct InvoiceService<'db> {
-    db: InvoiceDb<'db>,
-    account_service: AccountService<'db>,
-    contact_service: ContactService<'db>,
-    catalog_service: CatalogService<'db>,
+pub(super) struct InvoiceService {
+    db: InvoiceDb,
+    account_service: AccountService,
+    contact_service: ContactService,
+    catalog_service: CatalogService,
 }
 
-impl<'db> InvoiceService<'db> {
-    pub fn new(db: &'db Database) -> Self {
+impl InvoiceService {
+    pub fn new(db: Arc<Database>) -> Self {
         InvoiceService {
-            db: InvoiceDb::new(db),
-            account_service: AccountService::new(db),
-            contact_service: ContactService::new(db),
+            db: InvoiceDb::new(db.clone()),
+            account_service: AccountService::new(db.clone()),
+            contact_service: ContactService::new(db.clone()),
             catalog_service: CatalogService::new(db),
         }
     }

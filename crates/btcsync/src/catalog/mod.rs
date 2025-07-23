@@ -6,15 +6,16 @@ use crate::catalog::db::CatalogDb;
 use crate::catalog::types::{CatalogItem, CatalogItemId};
 use nostr_sdk::PublicKey;
 use redb::Database;
+use std::sync::Arc;
 
 pub mod cli;
 mod db;
 pub mod types;
 
-pub(super) struct CatalogService<'db>(CatalogDb<'db>);
+pub(super) struct CatalogService(CatalogDb);
 
-impl<'db> CatalogService<'db> {
-    pub fn new(db: &'db Database) -> Self {
+impl CatalogService {
+    pub fn new(db: Arc<Database>) -> Self {
         CatalogService(CatalogDb::new(db))
     }
 

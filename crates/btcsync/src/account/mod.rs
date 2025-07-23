@@ -5,15 +5,16 @@ use crate::account::db::AccountDb;
 use crate::account::types::{Account, AccountEntry, AccountId, AccountNumber};
 use redb::Database;
 use rust_decimal::Decimal;
+use std::sync::Arc;
 
 pub mod cli;
 mod db;
 pub mod types;
 
-pub(super) struct AccountService<'db>(AccountDb<'db>);
+pub(super) struct AccountService(AccountDb);
 
-impl<'db> AccountService<'db> {
-    pub fn new(db: &'db Database) -> Self {
+impl AccountService {
+    pub fn new(db: Arc<Database>) -> Self {
         AccountService(AccountDb::new(db))
     }
 

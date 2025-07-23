@@ -3,6 +3,7 @@
 
 use crate::account::types::{Account, AccountEntry, AccountEntryId, AccountId, AccountNumber};
 use redb::{Database, MultimapTableDefinition, ReadableTable, TableDefinition};
+use std::sync::Arc;
 
 const ACCOUNT_ID_TABLE: TableDefinition<AccountId, Account> =
     TableDefinition::new("account_id_table");
@@ -16,10 +17,10 @@ const ENTRY_ID_TABLE: TableDefinition<AccountEntryId, AccountEntry> =
 const ENTRY_ACCOUNT_TABLE: MultimapTableDefinition<AccountId, AccountEntryId> =
     MultimapTableDefinition::new("entry_account_table");
 
-pub(super) struct AccountDb<'db>(&'db Database);
+pub(super) struct AccountDb(Arc<Database>);
 
-impl<'db> AccountDb<'db> {
-    pub fn new(db: &'db Database) -> Self {
+impl AccountDb {
+    pub fn new(db: Arc<Database>) -> Self {
         // init empty tables so lookups don't fail
         let write_tx = db.begin_write().expect("failed to begin write transaction");
         {

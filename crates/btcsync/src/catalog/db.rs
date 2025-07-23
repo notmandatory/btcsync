@@ -6,6 +6,7 @@ use crate::catalog::types::{CatalogItem, CatalogItemId};
 use crate::contact::db::NPubBytes;
 use nostr_sdk::PublicKey;
 use redb::{Database, TableDefinition};
+use std::sync::Arc;
 
 // catalog items sold by contacts
 const CATALOG_ITEM_ID_TABLE: TableDefinition<(NPubBytes, CatalogItemId), CatalogItem> =
@@ -15,10 +16,10 @@ const CATALOG_ITEM_ID_TABLE: TableDefinition<(NPubBytes, CatalogItemId), Catalog
 const CATALOG_ITEM_ACCOUNT_TABLE: TableDefinition<(NPubBytes, CatalogItemId), AccountId> =
     TableDefinition::new("catalog_item_account_table");
 
-pub(super) struct CatalogDb<'db>(&'db Database);
+pub(super) struct CatalogDb(Arc<Database>);
 
-impl<'db> CatalogDb<'db> {
-    pub fn new(db: &'db Database) -> Self {
+impl CatalogDb {
+    pub fn new(db: Arc<Database>) -> Self {
         // init empty tables so lookups don't fail
         let write_tx = db.begin_write().expect("failed to begin write transaction");
         {

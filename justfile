@@ -154,7 +154,7 @@ clean-nostr:
 # remove app sqlite and redb data files
 [group('app')]
 clean-app:
-    rm -f test_data/*/*.sqlite test_data/*/*.redb
+    rm -f test_data/*/*.redb
 
 # run app with test data
 [group('app')]

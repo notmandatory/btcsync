@@ -4,7 +4,8 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-bdk_wallet = { version = "2.0", features = ["rusqlite"]}
+bdk_wallet = { version = "2.0.0"}
+bdk_redb = { version = "0.1.0" }
 ciborium = "0.2.2"
 clap = { version = "4", features = ["derive", "env"] }
 chrono = { version = "0.4", features = ["serde"] }

@@ -7,6 +7,7 @@ use crate::payment::types::{BtcPayment, BtcPaymentId};
 use bdk_wallet::bitcoin::Txid;
 use nostr_sdk::PublicKey;
 use redb::{Database, ReadableTable, TableDefinition};
+use std::sync::Arc;
 
 // number -> btc payment
 const BTC_PAYMENT_ID_TABLE: TableDefinition<BtcPaymentId, BtcPayment> =
@@ -20,10 +21,10 @@ const BTC_PAYMENT_TX_TABLE: TableDefinition<String, BtcPaymentId> =
 const BTC_PAYMENT_INVOICE_TABLE: TableDefinition<(NPubBytes, InvoiceId), BtcPaymentId> =
     TableDefinition::new("btc_payment_invoice_table");
 
-pub(super) struct BtcPaymentDb<'db>(&'db Database);
+pub(super) struct BtcPaymentDb(Arc<Database>);
 
-impl<'db> BtcPaymentDb<'db> {
-    pub fn new(db: &'db Database) -> Self {
+impl BtcPaymentDb {
+    pub fn new(db: Arc<Database>) -> Self {
         // init empty tables so lookups don't fail
         let write_tx = db.begin_write().expect("failed to begin write transaction");
         {

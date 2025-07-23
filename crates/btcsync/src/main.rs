@@ -30,10 +30,10 @@ use crate::invoice::types::Status::{BtcConfirmed, BtcConfirming, New, Posted};
 use crate::payment::cli::PaymentSubCommand;
 use bdk_bitcoind_rpc::Emitter;
 use bdk_bitcoind_rpc::bitcoincore_rpc::{Auth, Client, RpcApi};
+use bdk_redb::Store;
 use bdk_wallet::KeychainKind::{External, Internal};
 use bdk_wallet::bitcoin::{Address, FeeRate, Transaction};
 use bdk_wallet::chain::CheckPoint;
-use bdk_wallet::rusqlite::Connection;
 use bdk_wallet::{PersistedWallet, Wallet};
 use chrono::Utc;
 use clap::Parser;
@@ -46,8 +46,8 @@ use rust_decimal::Decimal;
 use rust_decimal::prelude::FromPrimitive;
 use std::collections::HashMap;
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::str::FromStr;
+use std::path::Path;
+use std::sync::Arc;
 
 mod account;
 mod bitcoin;
@@ -77,9 +77,6 @@ async fn main() {
     // create the data directory if it doesn't exist
     fs::create_dir_all(data_dir).expect("Failed to create data directory");
 
-    // load or create wallets
-    let mut wallets = load_or_create_wallets(&config, data_dir);
-
     // open redb file
     let db_file = Path::new(&format!(
         "{}/btcsync.redb",
@@ -89,12 +86,17 @@ async fn main() {
     // setup database file
     info!("database: {}", &db_file.display());
     let db = Database::create(db_file).expect("failed to create database");
-    let account_service = AccountService::new(&db);
-    let catalog_service = CatalogService::new(&db);
-    let cost_basis_service = CostBasisService::new(&db);
-    let contact_service = ContactService::new(&db);
-    let invoice_service = InvoiceService::new(&db);
-    let btc_payment_service = BtcPaymentService::new(&db);
+    let db = Arc::new(db);
+
+    // load or create wallets
+    let mut wallets = load_or_create_wallets(&config, db.clone());
+
+    let account_service = AccountService::new(db.clone());
+    let catalog_service = CatalogService::new(db.clone());
+    let cost_basis_service = CostBasisService::new(db.clone());
+    let contact_service = ContactService::new(db.clone());
+    let invoice_service = InvoiceService::new(db.clone());
+    let btc_payment_service = BtcPaymentService::new(db.clone());
 
     // load gl accounts if none exist
     if account_service.get_accounts().is_empty() {
@@ -374,7 +376,7 @@ async fn main() {
                 let contacts = contact_service.get_contacts();
                 let catalog_items = catalog_service.get_items(&id.npub());
                 let bank_config_fn = || bank_input(&config);
-                let new_address_fn = || wallet_address_input(&mut wallets, data_dir);
+                let new_address_fn = || wallet_address_input(&mut wallets, db.clone());
                 let invoice = ap_invoice_input(
                     &identities,
                     &contacts,
@@ -536,7 +538,7 @@ async fn main() {
                 // sync all wallets with the blockchain
                 sync_wallets(
                     &config,
-                    data_dir,
+                    db.clone(),
                     &mut wallets,
                     &cost_basis_service,
                     &invoice_service,
@@ -609,8 +611,8 @@ fn short_txid(tx: &Transaction) -> String {
 
 fn sync_wallets(
     config: &Config,
-    data_dir: &Path,
-    wallets: &mut HashMap<String, PersistedWallet<Connection>>,
+    db: Arc<Database>,
+    wallets: &mut HashMap<String, PersistedWallet<Store>>,
     cost_basis_service: &CostBasisService,
     invoice_service: &InvoiceService,
 ) {
@@ -641,9 +643,9 @@ fn sync_wallets(
 
     wallets.iter_mut().for_each(|(name, wallet)| {
         print!("Syncing {}...", name);
+        let mut store = Store::new(db.clone(), name.clone()).expect("unable to open wallet db");
         rpc_sync_wallet(wallet, &rpc_client);
-        let mut conn = open_sqlite_connection(data_dir, name);
-        wallet.persist(&mut conn).unwrap();
+        wallet.persist(&mut store).unwrap();
         // create missing BtcBuy and BtcSell lots
         let chain_tip = wallet.latest_checkpoint().height();
         let mut wallet_txs = wallet
@@ -791,13 +793,7 @@ fn sync_wallets(
     })
 }
 
-fn open_sqlite_connection(data_dir: &Path, name: &str) -> Connection {
-    let wallet_file = PathBuf::from_str(&[name, ".sqlite"].concat()).unwrap();
-    let wallet_file = data_dir.join(wallet_file);
-    Connection::open(wallet_file).expect("Failed to open wallet database")
-}
-
-fn rpc_sync_wallet(wallet: &mut PersistedWallet<Connection>, rpc_client: &Client) {
+fn rpc_sync_wallet(wallet: &mut PersistedWallet<Store>, rpc_client: &Client) {
     let wallet_tip: CheckPoint = wallet.latest_checkpoint();
     let mut emitter = Emitter::new(
         rpc_client,
@@ -821,19 +817,19 @@ fn rpc_sync_wallet(wallet: &mut PersistedWallet<Connection>, rpc_client: &Client
 
 fn load_or_create_wallets(
     config: &Config,
-    data_dir: &Path,
-) -> HashMap<String, PersistedWallet<Connection>> {
+    db: Arc<Database>,
+) -> HashMap<String, PersistedWallet<Store>> {
     config
         .wallets()
         .iter()
         .map(|(name, wallet_config)| {
-            let mut conn = open_sqlite_connection(data_dir, name);
+            let mut store = Store::new(db.clone(), name.clone()).expect("unable to open wallet db");
             let descriptors = wallet_config.descriptors();
             let wallet_opt = Wallet::load()
                 .descriptor(External, Some(descriptors[0].clone()))
                 .descriptor(Internal, Some(descriptors[1].clone()))
                 .check_network(config.network())
-                .load_wallet(&mut conn)
+                .load_wallet(&mut store)
                 .expect("Failed to load wallet");
             let wallet = match wallet_opt {
                 Some(wallet) => {
@@ -844,7 +840,7 @@ fn load_or_create_wallets(
                     println!("Creating {} database.", name);
                     Wallet::create(descriptors[0].clone(), descriptors[1].clone())
                         .network(config.network())
-                        .create_wallet(&mut conn)
+                        .create_wallet(&mut store)
                         .expect("Failed to create wallet")
                 }
             };

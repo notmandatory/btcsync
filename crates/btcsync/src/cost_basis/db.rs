@@ -7,6 +7,7 @@ use chrono::{DateTime, Utc};
 use log::debug;
 use redb::{Database, ReadOnlyTable, ReadableTable, TableDefinition};
 use rust_decimal::Decimal;
+use std::sync::Arc;
 
 // DateTime<Utc> (unix timestamp) -> serialized Decimal
 // Day open prices for BTC-<Base Currency>
@@ -24,10 +25,10 @@ const BTC_SELL_ID_TABLE: TableDefinition<BtcSellId, BtcSell> =
 const BTC_SELL_REF_TABLE: TableDefinition<String, BtcSellId> =
     TableDefinition::new("btc_sell_ref_table");
 
-pub(super) struct CostBasisDb<'db>(&'db Database);
+pub(super) struct CostBasisDb(Arc<Database>);
 
-impl<'db> CostBasisDb<'db> {
-    pub fn new(db: &'db Database) -> Self {
+impl CostBasisDb {
+    pub fn new(db: Arc<Database>) -> Self {
         let write_tx = db.begin_write().expect("failed to begin write transaction");
         {
             // init empty tables so lookups don't fail
@@ -397,7 +398,7 @@ mod test {
             .into_temp_path()
             .to_path_buf();
         let db = Database::create(temp_db_file).expect("failed to create database");
-        let cost_basis_db = CostBasisDb::new(&db);
+        let cost_basis_db = CostBasisDb::new(Arc::new(db));
         let test_btc_buys = test_btc_buys();
         test_btc_buys.iter().for_each(|(_btc_buy_id, btc_buy)| {
             cost_basis_db.new_btc_buy(btc_buy.clone());
@@ -416,7 +417,7 @@ mod test {
             .into_temp_path()
             .to_path_buf();
         let db = Database::create(temp_db_file).expect("failed to create database");
-        let cost_basis_db = CostBasisDb::new(&db);
+        let cost_basis_db = CostBasisDb::new(Arc::new(db));
 
         let btc_sell = BtcSell::new(
             Utc::now(),

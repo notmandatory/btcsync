@@ -17,11 +17,12 @@ use pbkdf2::pbkdf2;
 use redb::Database;
 use sha2::Sha256;
 use std::num::NonZeroU32;
+use std::sync::Arc;
 
-pub(super) struct ContactService<'db>(ContactDb<'db>);
+pub(super) struct ContactService(ContactDb);
 
-impl<'db> ContactService<'db> {
-    pub fn new(db: &'db Database) -> Self {
+impl ContactService {
+    pub fn new(db: Arc<Database>) -> Self {
         ContactService(ContactDb::new(db))
     }
 
