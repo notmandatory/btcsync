@@ -21,6 +21,11 @@ build: fmt
     RUSTFLAGS="-A dead_code" cargo build --all-features --all-targets
 
 
+# lint the project (ignoring dead code for now)
+[group('dev')]
+clippy: fmt
+    RUSTFLAGS="-A dead_code" cargo clippy --all-features --all-targets
+
 # test the project
 [group('dev')]
 test:

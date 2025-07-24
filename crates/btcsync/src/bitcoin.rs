@@ -67,8 +67,8 @@ impl Display for TxStatus {
             TxStatus::Confirming {
                 date_time,
                 confirmations,
-            } => write!(f, "CONFIRMING({}) @ {}", confirmations, date_time),
-            TxStatus::Confirmed { date_time, .. } => write!(f, "CONFIRMED @ {}", date_time),
+            } => write!(f, "CONFIRMING({confirmations}) @ {date_time}"),
+            TxStatus::Confirmed { date_time, .. } => write!(f, "CONFIRMED @ {date_time}"),
         }
     }
 }

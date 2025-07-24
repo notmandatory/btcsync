@@ -35,7 +35,7 @@ pub(super) fn get_day_open(
         //dbg!(&url);
         let send_result = ureq::get(url)
             .header("content-type", "application/json")
-            .header("authorization", format!("Apikey {}", coindesk_apikey))
+            .header("authorization", format!("Apikey {coindesk_apikey}"))
             .call();
         //dbg!(&send_result);
         let day_open_prices = send_result

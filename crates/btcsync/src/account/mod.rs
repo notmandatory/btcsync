@@ -35,9 +35,10 @@ impl AccountService {
     }
 
     pub fn insert_entries(&self, entries: &Vec<AccountEntry>) {
-        // TODO verify entries are balanced
+        // verify entries are balanced
         let balance: Decimal = entries.iter().map(|e| e.amount()).sum();
         assert!(balance.is_zero());
+
         self.0.insert_entries(entries)
     }
 

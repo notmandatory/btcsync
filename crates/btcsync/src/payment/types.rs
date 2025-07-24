@@ -17,19 +17,19 @@ ulid_id!(BtcPaymentId);
 /// payment method.
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone, RedbSerdeValue)]
 pub struct BtcPayment {
-    // BTC payment id
+    /// BTC payment id.
     id: BtcPaymentId,
-    // status
+    /// status
     status: Status,
-    // wallet name
+    /// wallet name
     wallet_name: String,
-    // payment date and time
+    /// payment date and time
     date: DateTime<Utc>,
-    // partially or fully signed transaction, not finalized
+    /// BTC partially or fully signed transaction, not finalized
     psbt: Option<Psbt>,
-    // transaction created by finalized psbt and/or broadcast to btc network
+    /// BTC transaction created by finalized psbt and/or broadcast to btc network
     btc_tx: Option<Transaction>,
-    // seller and invoice ids for ap invoices being paid
+    /// seller and invoice ids for ap invoices being paid
     ap_invoice_ids: Vec<(PublicKey, InvoiceId)>,
 }
 
@@ -109,6 +109,8 @@ pub enum Status {
     Pending,
     /// bitcoin Tx confirmed > 6 blocks deep
     Confirmed,
+    /// Posted to gl accounts. Payment must be confirmed first.
+    Posted,
     /// buyer voided before broadcast (or double spent input?)
     Void,
 }

@@ -35,7 +35,7 @@ impl CurrencyCode {
 
 impl Display for CurrencyCode {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", format!("{:?}", self).to_uppercase())
+        write!(f, "{}", format!("{self:?}").to_uppercase())
     }
 }
 
@@ -85,7 +85,7 @@ impl FromStr for CostBasisMethod {
             "Fifo" => Ok(CostBasisMethod::Fifo),
             "Lifo" => Ok(CostBasisMethod::Lifo),
             "Average" => Ok(CostBasisMethod::Average),
-            _ => Err(format!("Invalid cost basis method: {}", method)),
+            _ => Err(format!("Invalid cost basis method: {method}")),
         }
     }
 }

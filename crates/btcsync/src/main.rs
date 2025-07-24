@@ -26,7 +26,7 @@ use crate::cost_basis::{calc_btc_sell_by_lots_average, calc_btc_sell_by_lots_in_
 use crate::invoice::InvoiceService;
 use crate::invoice::cli::{InvoiceSubCommand, ap_invoice_input, select_invoices_input};
 use crate::invoice::types::PaymentMethod;
-use crate::invoice::types::Status::{BtcConfirmed, BtcConfirming, New, Posted, Sent};
+use crate::invoice::types::Status::{New, Posted, Sent};
 use crate::payment::cli::PaymentSubCommand;
 use bdk_bitcoind_rpc::Emitter;
 use bdk_bitcoind_rpc::bitcoincore_rpc::{Auth, Client, RpcApi};
@@ -178,11 +178,8 @@ async fn main() {
                         .get_account(&entry.account_id())
                         .expect("missing account");
                     let invoice_info = match entry.source() {
-                        SourceModule::ArInvoice => invoice_service
-                            .get_ar_invoice_for_account_entry(&entry.id())
-                            .map(|inv| format!("{}, {:?}", inv.id(), inv.status())),
-                        SourceModule::ApInvoice => invoice_service
-                            .get_ap_invoice_for_account_entry(&entry.id())
+                        SourceModule::Invoice => invoice_service
+                            .get_invoice_for_account_entry(&entry.id())
                             .map(|inv| format!("{}, {:?}", inv.id(), inv.status())),
                         SourceModule::Payment => None,
                     }
@@ -243,8 +240,7 @@ async fn main() {
                         .get_identities()
                         .iter()
                         .map(|c| c.npub())
-                        .find(|npub| npub == &contact.npub())
-                        .is_some();
+                        .any(|npub| npub == contact.npub());
                     let account_type = if is_seller {
                         AccountType::Revenue
                     } else {
@@ -253,8 +249,8 @@ async fn main() {
                     let accounts = account_service
                         .get_accounts()
                         .into_iter()
-                        .filter(|a| a.account_type() == &account_type)
-                        .collect();
+                        .filter(|a| a.account_type() == account_type)
+                        .collect::<Vec<_>>();
 
                     let existing_account =
                         catalog_service.get_item_account(&contact.npub(), &item.id());
@@ -288,7 +284,7 @@ async fn main() {
                                 let number = a.number().to_string();
                                 let desc = a.description().to_string();
                                 let acc_type = a.account_type().to_string();
-                                format!("ACCT {} '{}' ({})", number, desc, acc_type)
+                                format!("ACCT {number} '{desc}' ({acc_type})")
                             })
                             .unwrap_or("No Account".to_string()),
                     );
@@ -323,12 +319,12 @@ async fn main() {
                     let all_accounts = account_service.get_accounts();
                     let asset_accounts: Vec<Account> = all_accounts
                         .iter()
-                        .filter(|a| a.account_type() == &AccountType::Asset)
+                        .filter(|a| a.account_type() == AccountType::Asset)
                         .cloned()
                         .collect();
                     let liability_accounts: Vec<Account> = all_accounts
                         .iter()
-                        .filter(|a| a.account_type() == &AccountType::Liability)
+                        .filter(|a| a.account_type() == AccountType::Liability)
                         .cloned()
                         .collect();
                     let mut existing_accounts = contact_service.get_account_ids(&contact.npub());
@@ -365,7 +361,7 @@ async fn main() {
                         .and_then(|aid| account_service.get_account(&aid))
                         .map(|a| format!("liability account: {}", a.number()))
                         .unwrap_or("no liability account".to_string());
-                    let accounts: String = format!(" {}, {}", asset_account, liability_account);
+                    let accounts: String = format!(" {asset_account}, {liability_account}");
                     println!(
                         "Name: {}, npub: {}, {}",
                         contact.name(),
@@ -395,33 +391,34 @@ async fn main() {
                     bank_config_fn,
                     new_address_fn,
                 );
-                invoice_service.insert_ar_invoice(&invoice)
+                invoice_service.insert_invoice(&invoice)
             }
             InvoiceSubCommand::Post => {
                 println!("AR Invoices");
                 let ar_invoices = invoice_service
-                    .get_ar_invoices()
+                    .get_invoices_for_npub(&id.npub())
                     .into_iter()
                     .filter(|invoice| invoice.status() == New)
                     .collect::<Vec<_>>();
                 if !ar_invoices.is_empty() {
                     let selected_ar_invoices = select_invoices_input(ar_invoices, &contact_service);
                     for mut ar_invoice in selected_ar_invoices {
-                        invoice_service.post_ar(&mut ar_invoice);
+                        invoice_service.post(&mut ar_invoice);
                     }
                 } else {
                     println!("No un-posted AR invoices found");
                 }
                 println!("AP Invoices");
                 let ap_invoices = invoice_service
-                    .get_ap_invoices()
+                    .get_invoices()
                     .into_iter()
+                    .filter(|invoice| invoice.seller_npub() != id.npub())
                     .filter(|invoice| invoice.status() == Sent)
                     .collect::<Vec<_>>();
                 if !ap_invoices.is_empty() {
                     let selected_ap_invoices = select_invoices_input(ap_invoices, &contact_service);
                     for mut ap_invoice in selected_ap_invoices {
-                        invoice_service.post_ap(&mut ap_invoice);
+                        invoice_service.post(&mut ap_invoice);
                     }
                 } else {
                     println!("No un-posted ap invoices found");
@@ -429,13 +426,17 @@ async fn main() {
             }
             InvoiceSubCommand::List => {
                 println!("Invoice Summary");
-                println!("== AP invoices ==");
-                for invoice in invoice_service.get_ap_invoices() {
+                println!("== AR invoices ==");
+                for invoice in invoice_service.get_invoices_for_npub(&id.npub()) {
                     invoice_service.summary(&invoice)
                 }
-                println!("\n== AR invoices ==");
-                for invoice in invoice_service.get_ar_invoices() {
-                    invoice_service.summary(&invoice)
+                println!("\n== AP invoices ==");
+                for invoice in invoice_service
+                    .get_invoices()
+                    .iter()
+                    .filter(|invoice| invoice.seller_npub() != id.npub())
+                {
+                    invoice_service.summary(invoice)
                 }
             }
             InvoiceSubCommand::Details => {
@@ -443,7 +444,7 @@ async fn main() {
             }
             InvoiceSubCommand::Send => {
                 let ar_invoices = invoice_service
-                    .get_ar_invoices()
+                    .get_invoices_for_npub(&id.npub())
                     .into_iter()
                     .filter(|invoice| invoice.status() == Posted)
                     .collect::<Vec<_>>();
@@ -452,9 +453,7 @@ async fn main() {
                     // send AR invoices
                     let prompt = format!("password for: {}", id.name());
                     let password = password_input(&prompt);
-                    invoice_service
-                        .send_ar_invoices(&id, invoices, password)
-                        .await;
+                    invoice_service.send_invoices(&id, invoices, password).await;
                 } else {
                     println!("No posted but not sent AR invoices found");
                 }
@@ -473,18 +472,14 @@ async fn main() {
             }
             PaymentSubCommand::New => {
                 let ap_invoices = invoice_service
-                    .get_ap_invoices()
+                    .get_invoices_for_npub(&id.npub())
                     .into_iter()
                     .filter(|inv| inv.status() == Posted)
                     .filter(|inv| {
-                        inv.payment_methods()
-                            .iter()
-                            .filter(|pm| match pm {
-                                PaymentMethod::Bitcoin { .. } => true,
-                                PaymentMethod::Wire { .. } => false,
-                            })
-                            .next()
-                            .is_some()
+                        inv.payment_methods().iter().any(|pm| match pm {
+                            PaymentMethod::Bitcoin { .. } => true,
+                            PaymentMethod::Wire { .. } => false,
+                        })
                     })
                     .filter(|inv| {
                         btc_payment_service
@@ -552,7 +547,7 @@ async fn main() {
                     db.clone(),
                     &mut wallets,
                     &cost_basis_service,
-                    &invoice_service,
+                    //&invoice_service,
                 );
             }
             WalletSubCommand::List => {
@@ -625,7 +620,7 @@ fn sync_wallets(
     db: Arc<Database>,
     wallets: &mut HashMap<String, PersistedWallet<Store>>,
     cost_basis_service: &CostBasisService,
-    invoice_service: &InvoiceService,
+    //_invoice_service: &InvoiceService,
 ) {
     // create RPC client
     let rpc_client: Client = if let Some(cookie_auth) = config.bitcoind_rpc().cookie_auth.clone() {
@@ -653,7 +648,7 @@ fn sync_wallets(
     );
 
     wallets.iter_mut().for_each(|(name, wallet)| {
-        print!("Syncing {}...", name);
+        print!("Syncing {name}...");
         let mut store = Store::new(db.clone(), name.clone()).expect("unable to open wallet db");
         rpc_sync_wallet(wallet, &rpc_client);
         wallet.persist(&mut store).unwrap();
@@ -698,25 +693,26 @@ fn sync_wallets(
                         let btc_buy =
                             BtcBuy::new(date_time, tx_details.received, exchange_rate, txid_ref);
                         let (btc_buy_id, btc_buy) = cost_basis_service.new_btc_buy(btc_buy);
-                        println!("added btc_buy: {}, {:?}", btc_buy_id, btc_buy);
+                        println!("added btc_buy: {btc_buy_id}, {btc_buy:?}");
                     }
-                    // update corresponding ar invoice payments
-                    tx_details.tx.output.iter().for_each(|output| {
-                        let address = Address::from_script(&output.script_pubkey, config.network())
-                            .expect("failed to get script address");
-                        let tx_status = TxStatus::from((chain_tip, &tx_details.chain_position));
-                        if let Some(mut invoice) =
-                            invoice_service.get_ar_invoice_by_address(&address)
-                        {
-                            if tx_status.is_confirming() && invoice.status() != BtcConfirming {
-                                invoice.set_status(BtcConfirming);
-                                invoice_service.insert_ar_invoice(&invoice);
-                            } else if tx_status.is_confirmed() && invoice.status() != BtcConfirmed {
-                                invoice.set_status(BtcConfirmed);
-                                invoice_service.insert_ar_invoice(&invoice);
-                            }
-                        }
-                    })
+                    // TODO create new payment or update existing payment for posted invoices
+                    // // update corresponding payments
+                    // tx_details.tx.output.iter().for_each(|output| {
+                    //     let address = Address::from_script(&output.script_pubkey,
+                    // config.network())         .expect("failed to get script
+                    // address");     let tx_status = TxStatus::from((chain_tip,
+                    // &tx_details.chain_position));     if let Some(mut
+                    // invoice) =         invoice_service.
+                    // get_ar_invoice_by_address(&address)     {
+                    //         if tx_status.is_confirming() && invoice.status() != BtcConfirming {
+                    //             invoice.set_status(BtcConfirming);
+                    //             invoice_service.insert_ar_invoice(&invoice);
+                    //         } else if tx_status.is_confirmed() && invoice.status() !=
+                    // BtcConfirmed {
+                    // invoice.set_status(BtcConfirmed);
+                    // invoice_service.insert_ar_invoice(&invoice);         }
+                    //     }
+                    // })
                 } else {
                     // check if sell lot was created
                     if cost_basis_service
@@ -752,13 +748,13 @@ fn sync_wallets(
                                     fifo_btc_buys,
                                 );
                                 let new_btc_sell = cost_basis_service.new_btc_sell(btc_sell);
-                                println!("added fifo btc_sell: {:?}", new_btc_sell);
+                                println!("added fifo btc_sell: {new_btc_sell:?}");
                                 updated_btc_buys
                                     .into_iter()
                                     .for_each(|(btc_buy_id, btc_buy)| {
                                         let _updated_btc_buy = cost_basis_service
                                             .update_btc_buy(btc_buy_id, btc_buy.clone());
-                                        println!("updated btc_buy: {}, {:?}", btc_buy_id, btc_buy);
+                                        println!("updated btc_buy: {btc_buy_id}, {btc_buy:?}");
                                     });
                             }
                             CostBasisMethod::Lifo => {
@@ -772,13 +768,13 @@ fn sync_wallets(
                                     lifo_btc_buys,
                                 );
                                 let new_btc_sell = cost_basis_service.new_btc_sell(btc_sell);
-                                println!("added lifo btc_sell: {:?}", new_btc_sell);
+                                println!("added lifo btc_sell: {new_btc_sell:?}");
                                 updated_btc_buys
                                     .into_iter()
                                     .for_each(|(btc_buy_id, btc_buy)| {
                                         let _updated_btc_buy = cost_basis_service
                                             .update_btc_buy(btc_buy_id, btc_buy.clone());
-                                        println!("updated btc_buy: {}, {:?}", btc_buy_id, btc_buy);
+                                        println!("updated btc_buy: {btc_buy_id}, {btc_buy:?}");
                                     });
                             }
                             CostBasisMethod::Average => {
@@ -792,7 +788,7 @@ fn sync_wallets(
                                 );
                                 let (btc_sell_id, btc_sell) =
                                     cost_basis_service.new_btc_sell(btc_sell);
-                                println!("added average btc_sell: {}, {:?}", btc_sell_id, btc_sell);
+                                println!("added average btc_sell: {btc_sell_id}, {btc_sell:?}");
                             }
                         };
                     }
@@ -844,11 +840,11 @@ fn load_or_create_wallets(
                 .expect("Failed to load wallet");
             let wallet = match wallet_opt {
                 Some(wallet) => {
-                    println!("Loaded {} database.", name);
+                    println!("Loaded {name} database.");
                     wallet
                 }
                 None => {
-                    println!("Creating {} database.", name);
+                    println!("Creating {name} database.");
                     Wallet::create(descriptors[0].clone(), descriptors[1].clone())
                         .network(config.network())
                         .create_wallet(&mut store)

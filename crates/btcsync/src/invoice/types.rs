@@ -34,7 +34,7 @@ pub struct Invoice {
     buyer_npub: PublicKey,
     // buyer's po number
     po_number: Option<String>,
-    // memo to the buyer
+    // memo from seller
     memo: Option<String>,
     // invoice date and time
     date: DateTime<Utc>,
@@ -52,16 +52,12 @@ pub struct Invoice {
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Copy, Clone)]
 pub enum Status {
     New,
-    /// Posted to gl accounts.
+    /// Posted to gl accounts. AP invoices must first be Sent, AR invoices must be New.
     Posted,
-    /// Sent from seller to buyer via Nostr.
+    /// Sent from seller to buyer via Nostr. Must be Posted before sending.
     Sent,
-    /// Buyer received and send ACK to seller via Nostr.
+    /// Buyer received and send ACK to seller via Nostr. // TODO
     Received,
-    /// BTC payment seen with less than 6 confirmations
-    BtcConfirming,
-    /// BTC payment confirmed with six or more confirmations.
-    BtcConfirmed,
     /// Seller voided invoice.
     Void,
 }
@@ -249,4 +245,12 @@ impl InvoiceItem {
     pub fn catalog_item(&self) -> &CatalogItem {
         &self.catalog_item
     }
+}
+
+#[derive(Serialize, Deserialize, RedbSerdeValue, Debug, Clone, Eq, PartialEq)]
+pub enum InvoiceType {
+    /// Accounts receivable.
+    AR,
+    /// Accounts payable.
+    AP,
 }

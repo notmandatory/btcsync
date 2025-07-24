@@ -9,29 +9,17 @@ use nostr_sdk::PublicKey;
 use redb::{Database, ReadableTable, TableDefinition};
 use std::sync::Arc;
 
-// invoice ulid -> invoice
-const AP_INVOICE_ID_TABLE: TableDefinition<(NPubBytes, InvoiceId), Invoice> =
-    TableDefinition::new("ap_invoice_id_table");
+// invoice seller,ulid -> invoice
+const INVOICE_ID_TABLE: TableDefinition<(NPubBytes, InvoiceId), Invoice> =
+    TableDefinition::new("invoice_id_table");
 
-// address -> seller, number
-const AP_INVOICE_BTC_ADDRESS_TABLE: TableDefinition<String, (NPubBytes, InvoiceId)> =
-    TableDefinition::new("ap_invoice_btc_address_table");
+// btc address -> seller, ulid
+const INVOICE_BTC_ADDRESS_TABLE: TableDefinition<String, (NPubBytes, InvoiceId)> =
+    TableDefinition::new("invoice_btc_address_table");
 
-// seller, number -> invoice
-const AR_INVOICE_ID_TABLE: TableDefinition<(NPubBytes, InvoiceId), Invoice> =
-    TableDefinition::new("ar_invoice_id_table");
-
-// address -> seller, number
-const AR_INVOICE_BTC_ADDRESS_TABLE: TableDefinition<String, (NPubBytes, InvoiceId)> =
-    TableDefinition::new("ar_invoice_btc_address_table");
-
-// account entry id -> ap invoice id
-const ACCOUNT_ENTRY_AP_INVOICE_TABLE: TableDefinition<AccountEntryId, (NPubBytes, InvoiceId)> =
-    TableDefinition::new("account_entry_ap_invoice_table");
-
-// account entry id -> ap invoice id
-const ACCOUNT_ENTRY_AR_INVOICE_TABLE: TableDefinition<AccountEntryId, (NPubBytes, InvoiceId)> =
-    TableDefinition::new("account_entry_ar_invoice_table");
+// account entry id -> invoice seller, ulid
+const ACCOUNT_ENTRY_INVOICE_TABLE: TableDefinition<AccountEntryId, (NPubBytes, InvoiceId)> =
+    TableDefinition::new("account_entry_invoice_table");
 
 pub(super) struct InvoiceDb(Arc<Database>);
 
@@ -41,29 +29,21 @@ impl InvoiceDb {
         let write_tx = db.begin_write().expect("failed to begin write transaction");
         {
             write_tx
-                .open_table(AP_INVOICE_ID_TABLE)
+                .open_table(INVOICE_ID_TABLE)
                 .expect("failed to open ap invoice id table for write");
             write_tx
-                .open_table(AP_INVOICE_BTC_ADDRESS_TABLE)
+                .open_table(INVOICE_BTC_ADDRESS_TABLE)
                 .expect("failed to open ap invoice btc address table for write");
             write_tx
-                .open_table(AR_INVOICE_ID_TABLE)
-                .expect("failed to open ar invoice id table for write");
-            write_tx
-                .open_table(AR_INVOICE_BTC_ADDRESS_TABLE)
-                .expect("failed to open ar invoice btc address table for write");
+                .open_table(ACCOUNT_ENTRY_INVOICE_TABLE)
+                .expect("failed to open account entry invoice table for write");
         }
         write_tx.commit().expect("failed to commit transaction");
         InvoiceDb(db)
     }
 
     // insert new or update existing invoice, also insert or update related addresses
-    fn insert_invoice(
-        &self,
-        invoice: &Invoice,
-        invoice_id_table: TableDefinition<(NPubBytes, InvoiceId), Invoice>,
-        invoice_btc_address_table: TableDefinition<String, (NPubBytes, InvoiceId)>,
-    ) {
+    pub fn insert_invoice(&self, invoice: &Invoice) {
         let write_tx = self
             .0
             .begin_write()
@@ -72,14 +52,14 @@ impl InvoiceDb {
             let seller_id = invoice.seller_npub();
             let invoice_id = invoice.id();
             let mut invoice_id_table = write_tx
-                .open_table(invoice_id_table)
+                .open_table(INVOICE_ID_TABLE)
                 .expect("failed to open invoice id table");
             let found = invoice_id_table
                 .insert((seller_id.to_bytes(), invoice_id), invoice)
                 .expect("failed to insert new invoice")
                 .map(|i| i.value());
             let mut invoice_btc_address_table = write_tx
-                .open_table(invoice_btc_address_table)
+                .open_table(INVOICE_BTC_ADDRESS_TABLE)
                 .expect("failed to open invoice btc address table");
             // remove original found btc addresses
             if let Some(found) = &found {
@@ -104,40 +84,30 @@ impl InvoiceDb {
             .expect("failed to commit new invoice transaction");
     }
 
-    fn get_invoice(
-        &self,
-        seller_npub: PublicKey,
-        invoice_id: InvoiceId,
-        invoice_id_table: TableDefinition<(NPubBytes, InvoiceId), Invoice>,
-    ) -> Option<Invoice> {
+    pub fn get_invoice(&self, seller_npub: &PublicKey, invoice_id: &InvoiceId) -> Option<Invoice> {
         let read_tx = self
             .0
             .begin_read()
             .expect("failed to begin read transaction");
         let invoice_id_table = read_tx
-            .open_table(invoice_id_table)
+            .open_table(INVOICE_ID_TABLE)
             .expect("failed to open invoice id table");
         invoice_id_table
-            .get((seller_npub.to_bytes(), invoice_id))
+            .get((seller_npub.to_bytes(), *invoice_id))
             .expect("failed to get invoice id")
             .map(|invoice| invoice.value())
     }
 
-    fn get_invoice_by_address(
-        &self,
-        address: &Address,
-        invoice_id_table: TableDefinition<(NPubBytes, InvoiceId), Invoice>,
-        invoice_btc_address_table: TableDefinition<String, (NPubBytes, InvoiceId)>,
-    ) -> Option<Invoice> {
+    pub fn get_invoice_by_address(&self, address: &Address) -> Option<Invoice> {
         let read_tx = self
             .0
             .begin_read()
             .expect("failed to begin read transaction");
         let invoice_id_table = read_tx
-            .open_table(invoice_id_table)
+            .open_table(INVOICE_ID_TABLE)
             .expect("failed to open invoice id table");
         let invoice_btc_address_table = read_tx
-            .open_table(invoice_btc_address_table)
+            .open_table(INVOICE_BTC_ADDRESS_TABLE)
             .expect("failed to open invoice btc address table");
         let invoice_id = invoice_btc_address_table
             .get(address.to_string())
@@ -151,20 +121,13 @@ impl InvoiceDb {
         })
     }
 
-    pub fn insert_ap_invoice(&self, invoice: &Invoice) {
-        self.insert_invoice(invoice, AP_INVOICE_ID_TABLE, AP_INVOICE_BTC_ADDRESS_TABLE);
-    }
-
-    fn get_invoices(
-        &self,
-        invoice_id_table: TableDefinition<(NPubBytes, InvoiceId), Invoice>,
-    ) -> Vec<Invoice> {
+    pub fn get_invoices(&self) -> Vec<Invoice> {
         let read_tx = self
             .0
             .begin_read()
             .expect("failed to begin read transaction");
         let invoice_id_table = read_tx
-            .open_table(invoice_id_table)
+            .open_table(INVOICE_ID_TABLE)
             .expect("failed to open invoice id table");
         invoice_id_table
             .iter()
@@ -175,82 +138,34 @@ impl InvoiceDb {
             .collect::<Vec<_>>()
     }
 
-    pub fn get_ap_invoices(&self) -> Vec<Invoice> {
-        self.get_invoices(AP_INVOICE_ID_TABLE)
-    }
-
-    pub fn get_ar_invoices(&self) -> Vec<Invoice> {
-        self.get_invoices(AR_INVOICE_ID_TABLE)
-    }
-
-    pub fn get_ap_invoice(&self, seller_npub: PublicKey, invoice_id: InvoiceId) -> Option<Invoice> {
-        self.get_invoice(seller_npub, invoice_id, AP_INVOICE_ID_TABLE)
-    }
-
-    pub fn get_ap_invoice_by_address(&self, address: &Address) -> Option<Invoice> {
-        self.get_invoice_by_address(address, AP_INVOICE_ID_TABLE, AP_INVOICE_BTC_ADDRESS_TABLE)
-    }
-
-    pub fn insert_ar_invoice(&self, invoice: &Invoice) {
-        self.insert_invoice(invoice, AR_INVOICE_ID_TABLE, AR_INVOICE_BTC_ADDRESS_TABLE);
-    }
-
-    pub fn get_ar_invoice(&self, seller_npub: PublicKey, invoice_id: InvoiceId) -> Option<Invoice> {
-        self.get_invoice(seller_npub, invoice_id, AR_INVOICE_ID_TABLE)
-    }
-
-    pub fn get_ar_invoice_by_address(&self, address: &Address) -> Option<Invoice> {
+    pub fn get_invoices_for_npub(&self, seller_npub: &PublicKey) -> Vec<Invoice> {
         let read_tx = self
             .0
             .begin_read()
             .expect("failed to begin read transaction");
-        let ar_invoice_id_table = read_tx
-            .open_table(AR_INVOICE_ID_TABLE)
+        let invoice_id_table = read_tx
+            .open_table(INVOICE_ID_TABLE)
             .expect("failed to open invoice id table");
-        let ar_invoice_btc_address_table = read_tx
-            .open_table(AR_INVOICE_BTC_ADDRESS_TABLE)
-            .expect("failed to open invoice btc address table");
-        let invoice_id = ar_invoice_btc_address_table
-            .get(address.to_string())
-            .expect("failed to get ar invoice id by address")
-            .map(|a| a.value());
-        invoice_id.and_then(|id| {
-            ar_invoice_id_table
-                .get(id)
-                .expect("failed to get ar invoice id")
-                .map(|invoice| invoice.value())
-        })
+        invoice_id_table
+            .range(
+                (seller_npub.to_bytes(), InvoiceId::min())
+                    ..(seller_npub.to_bytes(), InvoiceId::max()),
+            )
+            .expect("failed to get ap invoice range")
+            .map(|res| res.expect("failed to get invoice"))
+            .map(|(key_ag, invoice_ag)| (key_ag.value(), invoice_ag.value()))
+            .map(|(_invoice_id, invoice)| invoice)
+            .collect::<Vec<_>>()
     }
 
-    pub fn insert_ar_invoice_account_entries(
-        &self,
-        invoice: &Invoice,
-        entries: &Vec<AccountEntry>,
-    ) {
-        self.insert_invoice_account_entries(invoice, entries, ACCOUNT_ENTRY_AR_INVOICE_TABLE);
-    }
-
-    pub fn insert_ap_invoice_account_entries(
-        &self,
-        invoice: &Invoice,
-        entries: &Vec<AccountEntry>,
-    ) {
-        self.insert_invoice_account_entries(invoice, entries, ACCOUNT_ENTRY_AP_INVOICE_TABLE);
-    }
-
-    fn insert_invoice_account_entries(
-        &self,
-        invoice: &Invoice,
-        entries: &Vec<AccountEntry>,
-        table: TableDefinition<AccountEntryId, (NPubBytes, InvoiceId)>,
-    ) {
+    pub fn insert_invoice_account_entries(&self, invoice: &Invoice, entries: &Vec<AccountEntry>) {
         let write_tx = self
             .0
             .begin_write()
             .expect("failed to begin write transaction");
         {
             let mut invoice_account_entries_table = write_tx
-                .open_table(table)
+                .open_table(ACCOUNT_ENTRY_INVOICE_TABLE)
                 .expect("failed to open invoice account table");
             let seller_npub = invoice.seller_npub().to_bytes();
             let invoice_id = invoice.id();
@@ -265,34 +180,13 @@ impl InvoiceDb {
             .expect("failed to commit new invoice account entries transaction");
     }
 
-    pub fn get_ar_invoice_for_account_entry(&self, entry_id: &AccountEntryId) -> Option<Invoice> {
-        self.get_invoice_for_account_entry(
-            entry_id,
-            ACCOUNT_ENTRY_AR_INVOICE_TABLE,
-            AR_INVOICE_ID_TABLE,
-        )
-    }
-
-    pub fn get_ap_invoice_for_account_entry(&self, entry_id: &AccountEntryId) -> Option<Invoice> {
-        self.get_invoice_for_account_entry(
-            entry_id,
-            ACCOUNT_ENTRY_AP_INVOICE_TABLE,
-            AP_INVOICE_ID_TABLE,
-        )
-    }
-
-    fn get_invoice_for_account_entry(
-        &self,
-        entry_id: &AccountEntryId,
-        entry_table: TableDefinition<AccountEntryId, (NPubBytes, InvoiceId)>,
-        invoice_table: TableDefinition<(NPubBytes, InvoiceId), Invoice>,
-    ) -> Option<Invoice> {
+    pub fn get_invoice_for_account_entry(&self, entry_id: &AccountEntryId) -> Option<Invoice> {
         let read_tx = self
             .0
             .begin_write()
             .expect("failed to begin write transaction");
         let invoice_account_entries_table = read_tx
-            .open_table(entry_table)
+            .open_table(ACCOUNT_ENTRY_INVOICE_TABLE)
             .expect("failed to open invoice account table");
         let invoice_id = invoice_account_entries_table
             .get(entry_id)
@@ -300,7 +194,7 @@ impl InvoiceDb {
             .map(|id| id.value())
             .expect("account entry not found");
         let invoice_id_table = read_tx
-            .open_table(invoice_table)
+            .open_table(INVOICE_ID_TABLE)
             .expect("failed to open invoice table");
         invoice_id_table
             .get(invoice_id)
@@ -358,8 +252,8 @@ mod test {
             payment_methods.into(),
             items.into(),
         );
-        invoice_db.insert_ap_invoice(&new_invoice);
-        let invoice_by_address = invoice_db.get_ap_invoice_by_address(&address);
+        invoice_db.insert_invoice(&new_invoice);
+        let invoice_by_address = invoice_db.get_invoice_by_address(&address);
         dbg!(invoice_by_address);
     }
 
@@ -398,18 +292,18 @@ mod test {
             payment_methods.into(),
             items.into(),
         );
-        invoice_db.insert_ap_invoice(&new_invoice);
+        invoice_db.insert_invoice(&new_invoice);
         dbg!(&new_invoice);
         dbg!(&new_invoice.total());
 
-        let get_invoice = invoice_db.get_ap_invoice(seller_keys.public_key, new_invoice.id());
+        let get_invoice = invoice_db.get_invoice(&seller_keys.public_key, &new_invoice.id());
         dbg!(&get_invoice);
 
         let mut updated_invoice = new_invoice.clone();
         updated_invoice.set_memo("new updated memo.");
-        invoice_db.insert_ap_invoice(&updated_invoice);
+        invoice_db.insert_invoice(&updated_invoice);
         let get_updated_invoice =
-            invoice_db.get_ap_invoice(new_invoice.seller_npub(), new_invoice.id());
+            invoice_db.get_invoice(&new_invoice.seller_npub(), &new_invoice.id());
         dbg!(&get_updated_invoice);
         dbg!(&updated_invoice.due_date());
     }
@@ -448,9 +342,9 @@ mod test {
             payment_methods.into(),
             items.into(),
         );
-        invoice_db.insert_ap_invoice(&new_invoice);
+        invoice_db.insert_invoice(&new_invoice);
         dbg!(&new_invoice);
-        let get_invoice = invoice_db.get_ap_invoice(new_invoice.seller_npub(), new_invoice.id());
+        let get_invoice = invoice_db.get_invoice(&new_invoice.seller_npub(), &new_invoice.id());
         dbg!(&get_invoice);
     }
 }

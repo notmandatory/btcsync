@@ -108,7 +108,7 @@ impl CatalogDb {
             .open_table(CATALOG_ITEM_ACCOUNT_TABLE)
             .expect("failed to open catalog item account table");
         item_account_table
-            .get((seller_npub.clone().to_bytes(), *item_id))
+            .get((seller_npub.to_bytes(), *item_id))
             .expect("failed to get account from catalog item account")
             .map(|a| a.value())
     }

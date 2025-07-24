@@ -23,9 +23,9 @@ pub enum ContactSubCommand {
     Sync,
 }
 
-pub fn contact_input(prompt: &str, contacts: &Vec<Contact>) -> Contact {
+pub fn contact_input(prompt: &str, contacts: &[Contact]) -> Contact {
     let selections = contacts
-        .into_iter()
+        .iter()
         .map(|c| ContactName(c.clone()))
         .collect::<Vec<_>>();
     let selection = Select::with_theme(&ColorfulTheme::default())

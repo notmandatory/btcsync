@@ -5,6 +5,7 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::fmt::Display;
+use std::ops::Neg;
 
 ulid_id!(AccountId);
 
@@ -119,9 +120,22 @@ pub enum AccountType {
     Expense,
 }
 
+impl AccountType {
+    // Applies the account type's sign convention to a decimal value.
+    pub fn apply_sign(self, amount: Decimal) -> Decimal {
+        match self {
+            AccountType::Asset => amount,
+            AccountType::Liability => amount.neg(),
+            AccountType::Equity => amount.neg(),
+            AccountType::Revenue => amount.neg(),
+            AccountType::Expense => amount,
+        }
+    }
+}
+
 impl Display for AccountType {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", format!("{:?}", self))
+        write!(f, "{self:?}")
     }
 }
 
@@ -183,34 +197,49 @@ impl Account {
         &self.description
     }
 
-    pub fn account_type(&self) -> &AccountType {
-        &self.account_type
+    pub fn account_type(&self) -> AccountType {
+        self.account_type.clone()
     }
 }
 
 impl Ord for Account {
     fn cmp(&self, other: &Self) -> Ordering {
-        // First compare by account type
-        match self.account_type.cmp(&other.account_type) {
-            // If account types are equal, compare by number
-            Ordering::Equal => self.number.cmp(&other.number),
-            // Otherwise compare by account type
-            ordering => ordering,
-        }
+        // Compare account_type first, then number
+        self.account_type
+            .cmp(&other.account_type)
+            .then_with(|| self.number.cmp(&other.number))
     }
 }
 
 impl PartialOrd for Account {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        // First compare by account type
-        match self.account_type.partial_cmp(&other.account_type) {
-            // If account types are equal, compare by number
-            Some(Ordering::Equal) => self.number.partial_cmp(&other.number),
-            // Otherwise compare by account type
-            ordering => ordering,
-        }
+        Some(self.cmp(other))
     }
 }
+
+// impl Ord for Account {
+//     fn cmp(&self, other: &Self) -> Ordering {
+//         // First compare by account type
+//         match self.account_type.cmp(&other.account_type) {
+//             // If account types are equal, compare by number
+//             Ordering::Equal => self.number.cmp(&other.number),
+//             // Otherwise compare by account type
+//             ordering => ordering,
+//         }
+//     }
+// }
+
+// impl PartialOrd for Account {
+//     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+//         // First compare by account type
+//         match self.account_type.partial_cmp(&other.account_type) {
+//             // If account types are equal, compare by number
+//             Some(Ordering::Equal) => self.number.partial_cmp(&other.number),
+//             // Otherwise compare by account type
+//             ordering => ordering,
+//         }
+//     }
+// }
 
 ulid_id!(AccountEntryId);
 
@@ -232,14 +261,17 @@ pub struct AccountEntry {
 
 impl AccountEntry {
     pub fn new(
-        account_id: AccountId,
+        account: &Account,
         date: DateTime<Utc>,
         amount: Decimal,
         description: String,
         source: SourceModule,
     ) -> Self {
+        let id = AccountEntryId::new();
+        let account_id = account.id();
+        let amount = account.account_type().apply_sign(amount);
         AccountEntry {
-            id: AccountEntryId::new(),
+            id,
             account_id,
             date,
             amount,
@@ -275,8 +307,7 @@ impl AccountEntry {
 
 #[derive(Serialize, Deserialize, RedbSerdeValue, Debug, Clone, Eq, PartialEq)]
 pub enum SourceModule {
-    ArInvoice,
-    ApInvoice,
+    Invoice,
     Payment,
 }
 

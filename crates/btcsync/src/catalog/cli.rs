@@ -20,7 +20,7 @@ pub enum CatalogSubCommand {
     Send,
 }
 
-pub fn catalog_item_input(catalog_items: &Vec<CatalogItem>) -> &CatalogItem {
+pub fn catalog_item_input(catalog_items: &[CatalogItem]) -> &CatalogItem {
     let items = catalog_items
         .iter()
         .map(|i| {

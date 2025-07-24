@@ -119,7 +119,7 @@ impl ContactAccounts {
     }
 
     pub fn asset_account_id(&self) -> Option<AccountId> {
-        self.asset_account_id.clone()
+        self.asset_account_id
     }
 
     pub fn set_asset_account_id(&mut self, asset_account_id: Option<AccountId>) {
@@ -127,7 +127,7 @@ impl ContactAccounts {
     }
 
     pub fn liability_account_id(&self) -> Option<AccountId> {
-        self.liability_account_id.clone()
+        self.liability_account_id
     }
 
     pub fn set_liability_account_id(&mut self, liability_account_id: Option<AccountId>) {

@@ -6,13 +6,15 @@ mod db;
 pub mod types;
 
 use crate::account::AccountService;
+use crate::account::types::AccountType::{Expense, Revenue};
 use crate::account::types::{Account, AccountEntry, AccountEntryId, AccountType, SourceModule};
 use crate::catalog::CatalogService;
 use crate::contact::ContactService;
 use crate::contact::types::Contact;
-use crate::invoice::types::InvoiceItem;
+use crate::invoice::types::InvoiceType::{AP, AR};
 use crate::invoice::types::Status::Posted;
 pub use crate::invoice::types::{Invoice, InvoiceId};
+use crate::invoice::types::{InvoiceItem, InvoiceType};
 use bdk_wallet::bitcoin::Address;
 use db::InvoiceDb;
 use nostr_sdk::prelude::Events;
@@ -20,7 +22,6 @@ use nostr_sdk::{PublicKey, ToBech32};
 use redb::Database;
 use rust_decimal::Decimal;
 use std::collections::HashMap;
-use std::ops::Neg;
 use std::sync::Arc;
 use std::time::Duration;
 use types::Status::Sent;
@@ -42,39 +43,28 @@ impl InvoiceService {
         }
     }
 
-    pub fn insert_ar_invoice(&self, invoice: &Invoice) {
-        self.db.insert_ar_invoice(invoice)
+    pub fn insert_invoice(&self, invoice: &Invoice) {
+        self.db.insert_invoice(invoice)
     }
 
-    pub fn get_ar_invoices(&self) -> Vec<Invoice> {
-        self.db.get_ar_invoices()
+    pub fn get_invoices(&self) -> Vec<Invoice> {
+        self.db.get_invoices()
     }
 
-    pub fn insert_ap_invoice(&self, invoice: &Invoice) {
-        self.db.insert_ap_invoice(invoice)
+    pub fn get_invoices_for_npub(&self, seller_npub: &PublicKey) -> Vec<Invoice> {
+        self.db.get_invoices_for_npub(seller_npub)
     }
 
-    pub fn get_ap_invoices(&self) -> Vec<Invoice> {
-        self.db.get_ap_invoices()
+    pub fn get_invoice(&self, seller_npub: &PublicKey, invoice_id: &InvoiceId) -> Option<Invoice> {
+        self.db.get_invoice(seller_npub, invoice_id)
     }
 
-    pub fn get_ap_invoice<S: Into<String>>(
-        &self,
-        seller_npub: PublicKey,
-        invoice_id: InvoiceId,
-    ) -> Option<Invoice> {
-        self.db.get_ap_invoice(seller_npub, invoice_id)
+    pub fn get_invoice_by_address(&self, address: &Address) -> Option<Invoice> {
+        self.db.get_invoice_by_address(address)
     }
 
-    pub fn get_ap_invoice_by_address(&self, address: &Address) -> Option<Invoice> {
-        self.db.get_ap_invoice_by_address(address)
-    }
-
-    pub fn get_ar_invoice_by_address(&self, address: &Address) -> Option<Invoice> {
-        self.db.get_ar_invoice_by_address(address)
-    }
-
-    pub async fn send_ar_invoices(&self, id: &Contact, invoices: Vec<Invoice>, password: String) {
+    pub async fn send_invoices(&self, id: &Contact, invoices: Vec<Invoice>, password: String) {
+        // TODO verify one of my ids is the seller
         let client = self.contact_service.nostr_client(id, password).await;
         // group invoices by buyer npubs and send in single event per buyer
         // also set status to sent, but don't persist until after sending
@@ -118,7 +108,7 @@ impl InvoiceService {
                 .expect("unable to send private msg");
             ar_invoices
                 .iter()
-                .for_each(|invoice| self.insert_ar_invoice(invoice));
+                .for_each(|invoice| self.insert_invoice(invoice));
         }
     }
 
@@ -166,7 +156,7 @@ impl InvoiceService {
                                 });
 
                             // insert invoice
-                            self.insert_ap_invoice(inv)
+                            self.insert_invoice(inv)
                         }
                     })
                 }
@@ -200,93 +190,54 @@ impl InvoiceService {
         )
     }
 
-    pub fn post_ar(&self, invoice: &mut Invoice) {
-        let is_ar_invoice = self
+    pub fn invoice_type(&self, invoice: &Invoice) -> InvoiceType {
+        let identity_npubs = self
             .contact_service
             .get_identities()
             .iter()
-            .map(|c| c.npub())
-            .find(|npub| npub == &invoice.seller_npub())
-            .is_some();
-        assert!(is_ar_invoice);
-
-        // verify buyer and items have required account information
-        let buyer_asset_account = self
-            .contact_service
-            .get_account_ids(&invoice.buyer_npub())
-            .asset_account_id()
-            .and_then(|a_id| self.account_service.get_account(&a_id))
-            .expect("buyer asset account not found");
-        assert_eq!(buyer_asset_account.account_type(), &AccountType::Asset);
-        let item_accounts = invoice
-            .items()
-            .iter()
-            .map(|item| {
-                let catalog_item_id = item.catalog_item().id();
-                let catalog_item_account = self
-                    .catalog_service
-                    .get_item_account(&invoice.seller_npub(), &catalog_item_id)
-                    .and_then(|a_id| self.account_service.get_account(&a_id))
-                    .expect("catalog item account not found");
-                assert_eq!(catalog_item_account.account_type(), &AccountType::Revenue);
-                (item.clone(), catalog_item_account)
-            })
-            .collect::<Vec<(InvoiceItem, Account)>>();
-        let mut total_amount = Decimal::ZERO;
-        let mut invoice_entries = item_accounts
-            .iter()
-            .map(|(invoice_item, account)| {
-                let item_amount =
-                    invoice_item.quantity() * invoice_item.catalog_item().unit_price();
-                total_amount += item_amount;
-                AccountEntry::new(
-                    account.id(),
-                    invoice.date(),
-                    item_amount.neg(),
-                    invoice_item.catalog_item().description().to_string(),
-                    SourceModule::ArInvoice,
-                )
-            })
-            .collect::<Vec<AccountEntry>>();
-        let offset_entry = AccountEntry::new(
-            buyer_asset_account.id(),
-            invoice.date(),
-            total_amount,
-            format!("AR invoice {}", invoice.id()),
-            SourceModule::ArInvoice,
-        );
-        invoice_entries.push(offset_entry);
-        self.account_service.insert_entries(&invoice_entries);
-        self.db
-            .insert_ar_invoice_account_entries(&invoice, &invoice_entries);
-        invoice.set_status(Posted);
-        self.db.insert_ar_invoice(&invoice);
+            .map(|id| id.npub())
+            .collect::<Vec<_>>();
+        if identity_npubs.contains(&invoice.seller_npub()) {
+            AR
+        } else {
+            AP
+        }
     }
 
-    pub fn post_ap(&self, invoice: &mut Invoice) {
-        let is_ap_invoice = self
-            .contact_service
-            .get_identities()
-            .iter()
-            .map(|c| c.npub())
-            .find(|npub| npub == &invoice.buyer_npub())
-            .is_some();
-        assert!(is_ap_invoice);
+    pub fn post(&self, invoice: &mut Invoice) {
+        let invoice_type = self.invoice_type(invoice);
+        let offset_account = match invoice_type {
+            AR => {
+                // verify buyer has asset account information
+                let buyer_asset_account = self
+                    .contact_service
+                    .get_account_ids(&invoice.buyer_npub())
+                    .asset_account_id()
+                    .and_then(|a_id| self.account_service.get_account(&a_id))
+                    .expect("buyer asset account not found");
+                assert_eq!(buyer_asset_account.account_type(), AccountType::Asset);
+                buyer_asset_account
+            }
+            AP => {
+                // verify seller has liability account information
+                let seller_liability_account = self
+                    .contact_service
+                    .get_account_ids(&invoice.seller_npub())
+                    .liability_account_id()
+                    .and_then(|a_id| self.account_service.get_account(&a_id))
+                    .expect("seller liability account not found");
+                assert_eq!(
+                    seller_liability_account.account_type(),
+                    AccountType::Liability
+                );
+                seller_liability_account
+            }
+        };
 
-        // verify seller and items have required account information
-        let seller_liability_account = self
-            .contact_service
-            .get_account_ids(&invoice.seller_npub())
-            .liability_account_id()
-            .and_then(|a_id| self.account_service.get_account(&a_id))
-            .expect("seller liability account not found");
-        assert_eq!(
-            seller_liability_account.account_type(),
-            &AccountType::Liability
-        );
         let item_accounts = invoice
             .items()
             .iter()
+            .cloned()
             .map(|item| {
                 let catalog_item_id = item.catalog_item().id();
                 let catalog_item_account = self
@@ -294,8 +245,12 @@ impl InvoiceService {
                     .get_item_account(&invoice.seller_npub(), &catalog_item_id)
                     .and_then(|a_id| self.account_service.get_account(&a_id))
                     .expect("catalog item account not found");
-                assert_eq!(catalog_item_account.account_type(), &AccountType::Expense);
-                (item.clone(), catalog_item_account)
+                let required_account_type = match invoice_type {
+                    AR => Revenue,
+                    AP => Expense,
+                };
+                assert_eq!(catalog_item_account.account_type(), required_account_type);
+                (item, catalog_item_account)
             })
             .collect::<Vec<(InvoiceItem, Account)>>();
         let mut total_amount = Decimal::ZERO;
@@ -306,41 +261,47 @@ impl InvoiceService {
                     invoice_item.quantity() * invoice_item.catalog_item().unit_price();
                 total_amount += item_amount;
                 AccountEntry::new(
-                    account.id(),
+                    account,
                     invoice.date(),
                     item_amount,
                     invoice_item.catalog_item().description().to_string(),
-                    SourceModule::ApInvoice,
+                    SourceModule::Invoice,
                 )
             })
             .collect::<Vec<AccountEntry>>();
-
+        let seller = self
+            .contact_service
+            .get_contact(&invoice.seller_npub())
+            .expect("seller not found");
+        let buyer = self
+            .contact_service
+            .get_contact(&invoice.buyer_npub())
+            .expect("buyer not found");
         let offset_entry = AccountEntry::new(
-            seller_liability_account.id(),
+            &offset_account,
             invoice.date(),
-            total_amount.neg(),
-            format!("AP invoice {}", invoice.id()),
-            SourceModule::ApInvoice,
+            total_amount,
+            format!(
+                "{:?} Invoice: buyer = {}, seller = {}, id = {}",
+                invoice_type,
+                buyer.name(),
+                seller.name(),
+                invoice.id()
+            ),
+            SourceModule::Invoice,
         );
         invoice_entries.push(offset_entry);
         self.account_service.insert_entries(&invoice_entries);
         self.db
-            .insert_ap_invoice_account_entries(&invoice, &invoice_entries);
+            .insert_invoice_account_entries(invoice, &invoice_entries);
         invoice.set_status(Posted);
-        self.db.insert_ap_invoice(&invoice);
+        self.db.insert_invoice(invoice);
     }
 
-    pub fn get_ar_invoice_for_account_entry(
+    pub fn get_invoice_for_account_entry(
         &self,
         account_entry_id: &AccountEntryId,
     ) -> Option<Invoice> {
-        self.db.get_ar_invoice_for_account_entry(account_entry_id)
-    }
-
-    pub fn get_ap_invoice_for_account_entry(
-        &self,
-        account_entry_id: &AccountEntryId,
-    ) -> Option<Invoice> {
-        self.db.get_ap_invoice_for_account_entry(account_entry_id)
+        self.db.get_invoice_for_account_entry(account_entry_id)
     }
 }

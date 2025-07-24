@@ -1,6 +1,7 @@
 // Copyright (c) 2025 BTCSync Contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+use crate::account::types::AccountEntryId;
 use crate::contact::db::NPubBytes;
 use crate::invoice::types::InvoiceId;
 use crate::payment::types::{BtcPayment, BtcPaymentId};
@@ -20,6 +21,10 @@ const BTC_PAYMENT_TX_TABLE: TableDefinition<String, BtcPaymentId> =
 // ap invoice id -> btc payment number
 const BTC_PAYMENT_INVOICE_TABLE: TableDefinition<(NPubBytes, InvoiceId), BtcPaymentId> =
     TableDefinition::new("btc_payment_invoice_table");
+
+// account entry id -> payment id
+const ACCOUNT_ENTRY_PAYMENT_TABLE: TableDefinition<AccountEntryId, BtcPaymentId> =
+    TableDefinition::new("account_entry_payment_table");
 
 pub(super) struct BtcPaymentDb(Arc<Database>);
 

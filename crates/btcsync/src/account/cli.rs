@@ -45,22 +45,20 @@ pub fn multi_accounts_input(
 
 pub fn single_account_input(
     prompt: &str,
-    accounts: &Vec<Account>,
+    accounts: &[Account],
     default_account: Option<AccountId>,
 ) -> Option<Account> {
     let items = accounts
         .iter()
         .map(|a| format!("{}: '{}' {}", a.number(), a.description(), a.account_type()))
         .collect::<Vec<_>>();
-    let default_index: Option<usize> = default_account
-        .map(|da| {
-            accounts.iter().enumerate().find_map(
-                |(index, a)| {
-                    if da == a.id() { Some(index) } else { None }
-                },
-            )
-        })
-        .flatten();
+    let default_index: Option<usize> = default_account.and_then(|da| {
+        accounts.iter().enumerate().find_map(
+            |(index, a)| {
+                if da == a.id() { Some(index) } else { None }
+            },
+        )
+    });
     let selected = if let Some(default) = default_index {
         Select::with_theme(&ColorfulTheme::default())
             .with_prompt(prompt)

@@ -116,7 +116,7 @@ impl CostBasisDb {
                     .expect("failed to insert day price");
                 if let Some(price_buf) = found {
                     let price = Decimal::deserialize(price_buf.value());
-                    debug!("duplicate inserted day: {}, price: {}", date_time, price);
+                    debug!("duplicate inserted day: {date_time}, price: {price}");
                 }
             });
         }

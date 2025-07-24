@@ -39,8 +39,8 @@ pub enum InvoiceSubCommand {
 }
 
 pub fn ap_invoice_input<AF, BF>(
-    identities: &Vec<Contact>,
-    contacts: &Vec<Contact>,
+    identities: &[Contact],
+    contacts: &[Contact],
     catalog_items: Vec<CatalogItem>,
     bank_config_fn: BF,
     new_address_fn: AF,
@@ -50,7 +50,7 @@ where
     AF: FnMut() -> Address,
 {
     let seller = contact_input("Seller", identities);
-    let mut buyers = contacts.clone();
+    let mut buyers = contacts.to_vec();
     buyers.retain(|c| !identities.contains(c));
     let buyer = contact_input("Buyer", &buyers);
     let date = datetime_input("Date");
