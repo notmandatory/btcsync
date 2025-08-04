@@ -7,9 +7,13 @@ pub mod types;
 
 use self::coindesk::get_day_open;
 use self::db::CostBasisDb;
+use crate::bitcoin::TxStatus;
+use crate::config::Config;
 use crate::cost_basis::types::{
-    BtcBuy, BtcBuyId, BtcSell, BtcSellId, CostBasis, CurrencyCode, ExchangeRate, ExchangeRateSource,
+    BtcBuy, BtcBuyId, BtcExchangeRate, BtcSell, BtcSellId, CostBasis, CostBasisMethod,
+    CurrencyCode, ExchangeRateSource,
 };
+use bdk_wallet::TxDetails;
 use bdk_wallet::bitcoin::Amount;
 use chrono::{DateTime, Utc};
 use redb::Database;
@@ -45,20 +49,20 @@ impl CostBasisService {
         self.0.get_btc_sell_with_ref(reference)
     }
 
-    pub fn new_btc_buy(&self, btc_buy: BtcBuy) -> (BtcBuyId, BtcBuy) {
-        self.0.new_btc_buy(btc_buy)
+    pub fn new_btc_buy(&self, btc_buy: &BtcBuy) {
+        self.0.insert_btc_buy(btc_buy)
     }
 
-    pub fn update_btc_buy(&self, id: BtcBuyId, btc_buy: BtcBuy) -> (BtcBuyId, BtcBuy) {
-        self.0.update_btc_buy(id, btc_buy)
+    pub fn update_btc_buy(&self, btc_buy: &BtcBuy) {
+        self.0.update_btc_buy(btc_buy)
     }
 
     pub fn get_all_btc_buy(&self) -> Vec<(BtcBuyId, BtcBuy)> {
         self.0.get_all_btc_buy()
     }
 
-    pub fn new_btc_sell(&self, btc_sell: BtcSell) -> (BtcSellId, BtcSell) {
-        self.0.new_btc_sell(btc_sell)
+    pub fn new_btc_sell(&self, btc_sell: &BtcSell) {
+        self.0.insert_btc_sell(btc_sell)
     }
 
     pub fn get_btc_buy_in_order_for_amount(
@@ -72,16 +76,114 @@ impl CostBasisService {
     pub fn get_all_day_open(&self) -> Vec<(DateTime<Utc>, Decimal)> {
         self.0.get_all_day_open()
     }
+
+    pub fn add_buy_lot_from_tx(
+        &self,
+        config: &Config,
+        wallet_name: &String,
+        tx_status: &TxStatus,
+        tx_details: &TxDetails,
+    ) {
+        let date_time = tx_status.date_time();
+        let currency = config.fiat(wallet_name).currency;
+        // TODO use exchange rate source
+        let source = config.fiat(wallet_name).exchange_rate_source.clone();
+        let coindesk_apikey = config.coindesk_apikey();
+        // get exchange rate for date_time and rate source
+        let rate = self.get_day_open(coindesk_apikey, currency, date_time);
+        let exchange_rate = BtcExchangeRate { currency, rate };
+        let txid_ref = tx_details.tx.compute_txid().to_string();
+        let btc_buy = BtcBuy::new(
+            date_time,
+            tx_details.received,
+            exchange_rate,
+            source,
+            txid_ref,
+        );
+        self.new_btc_buy(&btc_buy);
+        println!("added btc_buy: {btc_buy:?}");
+    }
+
+    pub fn add_sell_lot_from_tx(
+        &self,
+        config: &Config,
+        wallet_name: &String,
+        tx_status: &TxStatus,
+        tx_details: &TxDetails,
+    ) {
+        let date_time = tx_status.date_time();
+        let currency = config.fiat(wallet_name).currency;
+        // TODO use exchange rate source
+        let source = config.fiat(wallet_name).exchange_rate_source.clone();
+        let coindesk_apikey = config.coindesk_apikey();
+        // get exchange rate for date_time and rate source
+        let rate = self.get_day_open(coindesk_apikey, currency, date_time);
+        let exchange_rate = BtcExchangeRate { currency, rate };
+        let txid_ref = tx_details.tx.compute_txid().to_string();
+        match config.fiat(wallet_name).cost_basis {
+            CostBasisMethod::Fifo => {
+                let fifo_btc_buys = self.get_btc_buy_in_order_for_amount(tx_details.sent, true);
+                let (updated_btc_buys, btc_sell) = calc_btc_sell_by_lots_in_order(
+                    date_time,
+                    tx_details.sent,
+                    exchange_rate,
+                    source,
+                    txid_ref,
+                    fifo_btc_buys,
+                );
+                let new_btc_sell = self.new_btc_sell(&btc_sell);
+                println!("added fifo btc_sell: {new_btc_sell:?}");
+                updated_btc_buys
+                    .into_iter()
+                    .for_each(|(btc_buy_id, btc_buy)| {
+                        let _updated_btc_buy = self.update_btc_buy(&btc_buy);
+                        println!("updated btc_buy: {btc_buy_id}, {btc_buy:?}");
+                    });
+            }
+            CostBasisMethod::Lifo => {
+                let lifo_btc_buys = self.get_btc_buy_in_order_for_amount(tx_details.sent, false);
+                let (updated_btc_buys, btc_sell) = calc_btc_sell_by_lots_in_order(
+                    date_time,
+                    tx_details.sent,
+                    exchange_rate,
+                    source,
+                    txid_ref,
+                    lifo_btc_buys,
+                );
+                let new_btc_sell = self.new_btc_sell(&btc_sell);
+                println!("added lifo btc_sell: {new_btc_sell:?}");
+                updated_btc_buys
+                    .into_iter()
+                    .for_each(|(btc_buy_id, btc_buy)| {
+                        let _updated_btc_buy = self.update_btc_buy(&btc_buy);
+                        println!("updated btc_buy: {btc_buy_id}, {btc_buy:?}");
+                    });
+            }
+            CostBasisMethod::Average => {
+                let all_btc_buys = self.get_all_btc_buy();
+                let btc_sell = calc_btc_sell_by_lots_average(
+                    date_time,
+                    tx_details.sent,
+                    exchange_rate,
+                    txid_ref,
+                    all_btc_buys,
+                );
+                self.new_btc_sell(&btc_sell);
+                println!("added average btc_sell: {btc_sell:?}");
+            }
+        };
+    }
 }
 
 pub fn calc_btc_sell_by_lots_in_order(
     datetime: DateTime<Utc>,
     amount: Amount,
-    exchange_rate: ExchangeRate,
+    exchange_rate: BtcExchangeRate,
+    source: ExchangeRateSource,
     reference: impl Into<String>,
     mut btc_buys: Vec<(BtcBuyId, BtcBuy)>,
 ) -> (Vec<(BtcBuyId, BtcBuy)>, BtcSell) {
-    let mut btc_lots_sold = Vec::<(BtcBuyId, Amount, ExchangeRate)>::new();
+    let mut btc_lots_sold = Vec::<(BtcBuyId, Amount, BtcExchangeRate)>::new();
     let mut found_total = Amount::ZERO;
     let mut btc_buys_iter = btc_buys.iter_mut();
     while found_total < amount {
@@ -109,6 +211,7 @@ pub fn calc_btc_sell_by_lots_in_order(
             datetime,
             amount,
             exchange_rate,
+            source,
             CostBasis::Lots(btc_lots_sold),
             reference.into(),
         ),
@@ -118,7 +221,7 @@ pub fn calc_btc_sell_by_lots_in_order(
 pub fn calc_btc_sell_by_lots_average(
     datetime: DateTime<Utc>,
     sold_btc: Amount,
-    exchange_rate: ExchangeRate,
+    exchange_rate: BtcExchangeRate,
     reference: impl Into<String>,
     all_btc_buys: Vec<(BtcBuyId, BtcBuy)>,
 ) -> BtcSell {
@@ -137,11 +240,10 @@ pub fn calc_btc_sell_by_lots_average(
         btc_bought += btc_amount;
         fiat_paid += btc_amount * btc_buy.exchange_rate.rate;
     });
-    let average_exchange_rate = ExchangeRate::new(
-        exchange_rate.currency,
-        fiat_paid / btc_bought,
-        ExchangeRateSource::Custom("Average of Buy Lots".to_string()),
-    );
+    let average_exchange_rate =
+        BtcExchangeRate::new(exchange_rate.currency, fiat_paid / btc_bought);
+
+    let source = ExchangeRateSource::Custom("Average of Buy Lots".to_string());
 
     let cost_basis = CostBasis::Average {
         from,
@@ -152,6 +254,7 @@ pub fn calc_btc_sell_by_lots_average(
         datetime,
         sold_btc,
         exchange_rate,
+        source,
         cost_basis,
         reference.into(),
     )
@@ -165,13 +268,14 @@ mod test {
     use std::collections::VecDeque;
     use tempfile::NamedTempFile;
 
-    pub fn test_btc_buys() -> VecDeque<(BtcBuyId, BtcBuy)> {
+    pub fn test_btc_buys() -> VecDeque<BtcBuy> {
         let buy_0 = BtcBuy::new(
             DateTime::parse_from_rfc3339("2025-04-18T16:00:00-05:00")
                 .unwrap()
                 .to_utc(),
             Amount::from_btc(1.0).unwrap(),
-            ExchangeRate::new(Usd, Decimal::from(50_000), Default::default()),
+            BtcExchangeRate::new(Usd, Decimal::from(50_000)),
+            ExchangeRateSource::CoindeskDayOpen,
             "txid0".to_string(),
         );
         let buy_1 = BtcBuy::new(
@@ -179,7 +283,8 @@ mod test {
                 .unwrap()
                 .to_utc(),
             Amount::from_btc(0.5).unwrap(),
-            ExchangeRate::new(Usd, Decimal::from(60_000), Default::default()),
+            BtcExchangeRate::new(Usd, Decimal::from(60_000)),
+            ExchangeRateSource::CoindeskDayOpen,
             "txid1".to_string(),
         );
         let buy_2 = BtcBuy::new(
@@ -187,11 +292,12 @@ mod test {
                 .unwrap()
                 .to_utc(),
             Amount::from_btc(2.0).unwrap(),
-            ExchangeRate::new(Usd, Decimal::from(40_000), Default::default()),
+            BtcExchangeRate::new(Usd, Decimal::from(40_000)),
+            ExchangeRateSource::CoindeskDayOpen,
             "txid2".to_string(),
         );
 
-        [(0, buy_0), (1, buy_1), (2, buy_2)].into()
+        [buy_0, buy_1, buy_2].into()
     }
 
     fn test_database() -> Arc<Database> {
@@ -208,8 +314,8 @@ mod test {
     fn test_btc_sell_fifo() {
         let db = test_database();
         let cost_basis_db = CostBasisDb::new(db);
-        test_btc_buys().iter().for_each(|(_btc_buy_id, btc_buy)| {
-            cost_basis_db.new_btc_buy(btc_buy.clone());
+        test_btc_buys().iter().for_each(|btc_buy| {
+            cost_basis_db.insert_btc_buy(&btc_buy);
         });
         let amount = Amount::from_btc(1.25).unwrap();
         let fifo_btc_buys_for_amount = cost_basis_db.get_btc_buy_in_order_for_amount(amount, true);
@@ -218,7 +324,8 @@ mod test {
                 .unwrap()
                 .to_utc(),
             amount,
-            ExchangeRate::new(Usd, Decimal::from(65_000), ExchangeRateSource::default()),
+            BtcExchangeRate::new(Usd, Decimal::from(65_000)),
+            ExchangeRateSource::CoindeskDayOpen,
             "test_spend_0",
             fifo_btc_buys_for_amount,
         );
@@ -229,8 +336,8 @@ mod test {
     fn test_btc_sell_lifo() {
         let db = test_database();
         let cost_basis_db = CostBasisDb::new(db);
-        test_btc_buys().iter().for_each(|(_btc_buy_id, btc_buy)| {
-            cost_basis_db.new_btc_buy(btc_buy.clone());
+        test_btc_buys().iter().for_each(|btc_buy| {
+            cost_basis_db.insert_btc_buy(&btc_buy);
         });
         let amount = Amount::from_btc(1.25).unwrap();
         let lifo_btc_buys_for_amount = cost_basis_db.get_btc_buy_in_order_for_amount(amount, false);
@@ -239,7 +346,8 @@ mod test {
                 .unwrap()
                 .to_utc(),
             amount,
-            ExchangeRate::new(Usd, Decimal::from(65_000), ExchangeRateSource::default()),
+            BtcExchangeRate::new(Usd, Decimal::from(65_000)),
+            ExchangeRateSource::CoindeskDayOpen,
             "test_spend_0",
             lifo_btc_buys_for_amount,
         );
@@ -250,8 +358,8 @@ mod test {
     fn test_btc_sell_average() {
         let db = test_database();
         let cost_basis_db = CostBasisDb::new(db);
-        test_btc_buys().iter().for_each(|(_btc_buy_id, btc_buy)| {
-            cost_basis_db.new_btc_buy(btc_buy.clone());
+        test_btc_buys().iter().for_each(|btc_buy| {
+            cost_basis_db.insert_btc_buy(&btc_buy);
         });
         let all_btc_buys = cost_basis_db.get_all_btc_buy();
         let btc_sell_0_average = calc_btc_sell_by_lots_average(
@@ -259,7 +367,7 @@ mod test {
                 .unwrap()
                 .to_utc(),
             Amount::from_btc(1.25).unwrap(),
-            ExchangeRate::new(Usd, Decimal::from(65_000), ExchangeRateSource::default()),
+            BtcExchangeRate::new(Usd, Decimal::from(65_000)),
             "test_spend_0",
             all_btc_buys,
         );

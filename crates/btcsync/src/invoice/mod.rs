@@ -11,8 +11,8 @@ use crate::account::types::{Account, AccountEntry, AccountEntryId, AccountType, 
 use crate::catalog::CatalogService;
 use crate::contact::ContactService;
 use crate::contact::types::Contact;
+use crate::invoice::types::InvoiceStatus::Posted;
 use crate::invoice::types::InvoiceType::{AP, AR};
-use crate::invoice::types::Status::Posted;
 pub use crate::invoice::types::{Invoice, InvoiceId};
 use crate::invoice::types::{InvoiceItem, InvoiceType};
 use bdk_wallet::bitcoin::Address;
@@ -24,7 +24,7 @@ use rust_decimal::Decimal;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
-use types::Status::Sent;
+use types::InvoiceStatus::Sent;
 
 pub(super) struct InvoiceService {
     db: InvoiceDb,

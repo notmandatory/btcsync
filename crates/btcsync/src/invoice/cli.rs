@@ -7,10 +7,10 @@ use crate::cli::{datetime_input, decimal_input, string_input, u32_input};
 use crate::config::BankConfig;
 use crate::contact::ContactService;
 use crate::contact::cli::contact_input;
-use crate::contact::types::Contact;
+use crate::contact::types::{Contact, ContactPurpose};
 use crate::cost_basis::types::ExchangeRateSource::CoindeskDayOpen;
 use crate::invoice::Invoice;
-use crate::invoice::types::{DueDate, InvoiceItem, PaymentMethod};
+use crate::invoice::types::{DeliveryMethod, DueDate, InvoiceItem, PaymentMethod};
 use bdk_wallet::bitcoin::Address;
 use chrono::{DateTime, Utc};
 use clap::Subcommand;
@@ -70,12 +70,15 @@ where
     }
 
     let payment_methods = payment_methods_input("Payment Methods", new_address_fn, bank_config_fn);
+    // TODO put real value here
+    let delivery_method = DeliveryMethod::Address(ContactPurpose::Shipping, "address".to_owned());
     let mut invoice = Invoice::new(
         seller.npub(),
         buyer.npub(),
         date,
         due_date,
         payment_methods,
+        delivery_method,
         items,
     );
     ap_invoice_po_input(&mut invoice);

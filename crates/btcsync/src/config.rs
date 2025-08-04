@@ -183,7 +183,7 @@ impl WalletConfig {
     }
 }
 
-/// Bitcoin wallet config, fiat currency and cost basis method and labels.
+/// Fiat currency bank config
 #[derive(Debug, Serialize, Deserialize, PartialOrd, Ord, PartialEq, Eq, Clone)]
 pub struct BankConfig {
     pub name: String,

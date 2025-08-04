@@ -7,16 +7,18 @@ use crate::contact::types::{Contact, ContactName};
 use clap::Subcommand;
 use dialoguer::Select;
 use dialoguer::theme::ColorfulTheme;
-use nostr_sdk::PublicKey;
+use nostr_sdk::{Keys, PublicKey};
 
 /// Contact sub-commands.
 #[derive(Debug, Subcommand, Clone, PartialEq)]
 #[command(rename_all = "snake")]
 pub enum ContactSubCommand {
-    /// Add a new contact
+    /// Add a new npub contact
     Add,
     /// Edit details for a contact
     Edit,
+    /// Add a new identity nsec contact
+    Id,
     /// Get summary list of contacts
     List,
     /// Sync contacts with nostr relays
@@ -39,7 +41,7 @@ pub fn contact_input(prompt: &str, contacts: &[Contact]) -> Contact {
     selections[selection].0.clone()
 }
 
-pub fn new_identity_input(config: &Config) -> (nostr_sdk::Keys, String, Contact) {
+pub fn new_identity_input(config: &Config) -> (Keys, String, Contact) {
     let items = &["Create", "Import"];
     let item = Select::with_theme(&ColorfulTheme::default())
         .with_prompt("Missing nostr identity")

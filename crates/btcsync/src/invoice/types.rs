@@ -1,18 +1,19 @@
 // Copyright (c) 2025 BTCSync Contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+use crate::bitcoin::assume_checked;
 use crate::catalog::types::CatalogItem;
 use crate::config::BankConfig;
+use crate::contact::types::ContactPurpose;
 use crate::cost_basis::types::ExchangeRateSource;
 use crate::ulid_id;
 use bdk_bitcoind_rpc::bitcoincore_rpc::bitcoin::Address;
-use bdk_bitcoind_rpc::bitcoincore_rpc::bitcoin::address::NetworkUnchecked;
 use chrono::{DateTime, TimeDelta, Utc};
 use nostr_sdk::PublicKey;
 use redb_derive::RedbSerdeValue;
 use rust_decimal::Decimal;
 use rust_decimal::prelude::Zero;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use std::ops::Add;
 
 ulid_id!(InvoiceId);
@@ -27,7 +28,7 @@ pub struct Invoice {
     // seller invoice id
     id: InvoiceId,
     // status
-    status: Status,
+    status: InvoiceStatus,
     // the entity selling goods or services
     seller_npub: PublicKey,
     // the entity buying goods or services
@@ -42,6 +43,8 @@ pub struct Invoice {
     due_date: DueDate,
     // all method percents must equal 100.0
     payment_methods: Vec<PaymentMethod>,
+    // delivery method
+    delivery_method: DeliveryMethod,
     // items
     items: Vec<InvoiceItem>,
 }
@@ -50,7 +53,7 @@ pub struct Invoice {
 // TODO track nostr events that correspond to change in invoice status
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Copy, Clone)]
-pub enum Status {
+pub enum InvoiceStatus {
     New,
     /// Posted to gl accounts. AP invoices must first be Sent, AR invoices must be New.
     Posted,
@@ -77,11 +80,12 @@ impl Invoice {
         date: DateTime<Utc>,
         due_date: DueDate,
         payment_methods: Vec<PaymentMethod>,
+        delivery_method: DeliveryMethod,
         items: Vec<InvoiceItem>,
     ) -> Self {
         Invoice {
             id: InvoiceId::new(),
-            status: Status::New,
+            status: InvoiceStatus::New,
             seller_npub,
             buyer_npub,
             po_number: None,
@@ -89,6 +93,7 @@ impl Invoice {
             date,
             due_date,
             payment_methods,
+            delivery_method,
             items,
         }
     }
@@ -97,11 +102,11 @@ impl Invoice {
         self.id
     }
 
-    pub fn status(&self) -> Status {
+    pub fn status(&self) -> InvoiceStatus {
         self.status
     }
 
-    pub fn set_status(&mut self, status: Status) {
+    pub fn set_status(&mut self, status: InvoiceStatus) {
         self.status = status;
     }
 
@@ -189,7 +194,7 @@ impl Invoice {
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]
 pub enum PaymentMethod {
-    // pay with bitcoin denominated in default fiat currency
+    // pay with bitcoin denominated in default currency
     Bitcoin {
         // percent to pay with bitcoin, from 0 to 100
         percent: Decimal,
@@ -208,15 +213,19 @@ pub enum PaymentMethod {
     },
 }
 
-// TODO shouldn't need this or should be actually checked
-fn assume_checked<'de, D>(deserializer: D) -> Result<Address, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    let address_unchecked: Address<NetworkUnchecked> =
-        Address::<NetworkUnchecked>::deserialize(deserializer)?;
-    let address_checked = address_unchecked.assume_checked();
-    Ok(address_checked)
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]
+pub enum DeliveryMethod {
+    /// A physical address for shipping goods to.
+    Address(ContactPurpose, String),
+    /// Delivering Bitcoin as part of a currency exchange.
+    #[serde(deserialize_with = "assume_checked")]
+    Bitcoin(Address),
+    /// Delivering Fiat as part of a currency exchange.
+    Bank(BankConfig),
+    /// For remote online services.
+    Internet,
+    /// Anything else.
+    Other(String),
 }
 
 /// Invoice item
@@ -253,4 +262,151 @@ pub enum InvoiceType {
     AR,
     /// Accounts payable.
     AP,
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use crate::cost_basis::types::BtcExchangeRate;
+    use crate::cost_basis::types::CurrencyCode::{Btc, Usd};
+    use nostr_sdk::Keys;
+    use rust_decimal::prelude::FromPrimitive;
+    use std::str::FromStr;
+
+    #[test]
+    fn make_usd_to_btc_exchange_invoice() {
+        // exchange $100,000 USD for 0.87997184 BTC at 113,640.00 USD each
+        let total_usd_amount = Usd.decimal_from_f64(100_000.00);
+        let exchange_rate = BtcExchangeRate::new(Usd, Decimal::from_f32(113_640.00).unwrap());
+        let exchange_fee_percent = Decimal::from_f64(0.01).unwrap();
+        let usd_exchange_fee = total_usd_amount * exchange_fee_percent;
+        let usd_amount = total_usd_amount - usd_exchange_fee;
+        let btc_amount = exchange_rate.to_btc(usd_amount);
+
+        let exchange_npub = Keys::generate().public_key;
+        let exchange_bank = BankConfig {
+            name: "exchange".to_string(),
+            address: "".to_string(),
+            routing_number: "".to_string(),
+            swift_bic_code: None,
+            account_holder_name: "".to_string(),
+            account_number: "".to_string(),
+            gl_account_number: 0,
+        };
+
+        let usd_to_btc_exchange_item = CatalogItem::new(
+            exchange_npub,
+            "USD-BTC-EXCHANGE",
+            "BTC",
+            exchange_rate.rate,
+            format!("Buy BTC @ {} USD/BTC", exchange_rate.rate).as_str(),
+        );
+        let exchange_fee_item = CatalogItem::new(
+            exchange_npub,
+            "EXCHANGE-SERVICE-FEE",
+            "USD",
+            exchange_fee_percent,
+            format!(
+                "Service fee to purchase BTC @ {}%",
+                exchange_fee_percent * Decimal::from(100).round()
+            )
+            .as_str(),
+        );
+        let client_npub = Keys::generate().public_key;
+        let client_btc_address =
+            Address::from_str("bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr")
+                .unwrap()
+                .assume_checked();
+
+        let items = [
+            InvoiceItem::new(btc_amount, &usd_to_btc_exchange_item),
+            InvoiceItem::new(total_usd_amount, &exchange_fee_item),
+        ]
+        .to_vec();
+
+        let exchange_invoice = Invoice::new(
+            exchange_npub,
+            client_npub,
+            Utc::now(),
+            DueDate::OnReceipt,
+            [PaymentMethod::Wire {
+                percent: Decimal::from_i32(100).unwrap(),
+                bank_config: exchange_bank,
+            }]
+            .to_vec(),
+            DeliveryMethod::Bitcoin(client_btc_address),
+            items,
+        );
+        dbg!(exchange_invoice);
+    }
+
+    #[test]
+    fn make_btc_to_usd_exchange_invoice() {
+        // exchange 0.45 BTC at 110,554.00 USD each for 49,749.30 USD
+        let total_btc_amount = Btc.decimal_from_f64(0.45);
+        let exchange_rate = BtcExchangeRate::new(Usd, Decimal::from_f32(110_554.00).unwrap());
+        let exchange_fee_percent = Decimal::from_f64(0.011).unwrap();
+        let total_usd_amount = exchange_rate.from_btc(total_btc_amount);
+        let usd_exchange_fee = total_usd_amount * exchange_fee_percent;
+
+        let exchange_npub = Keys::generate().public_key;
+        let exchange_btc_address =
+            Address::from_str("bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr")
+                .unwrap()
+                .assume_checked();
+
+        let btc_to_usd_exchange_item = CatalogItem::new(
+            exchange_npub,
+            "BTC-USD-EXCHANGE",
+            "USD",
+            Decimal::ONE,
+            format!("Buy USD with BTC @ {} USD/BTC", exchange_rate.rate).as_str(),
+        );
+        let exchange_fee_item = CatalogItem::new(
+            exchange_npub,
+            "EXCHANGE-SERVICE-FEE",
+            "USD",
+            exchange_fee_percent,
+            format!(
+                "Service fee to purchase USD with BTC @ {}%",
+                exchange_fee_percent * Decimal::from(100).round()
+            )
+            .as_str(),
+        );
+        let client_npub = Keys::generate().public_key;
+        let client_bank = BankConfig {
+            name: "client".to_string(),
+            address: "".to_string(),
+            routing_number: "".to_string(),
+            swift_bic_code: None,
+            account_holder_name: "".to_string(),
+            account_number: "".to_string(),
+            gl_account_number: 0,
+        };
+
+        let items = [
+            InvoiceItem::new(
+                total_usd_amount - usd_exchange_fee,
+                &btc_to_usd_exchange_item,
+            ),
+            InvoiceItem::new(total_usd_amount, &exchange_fee_item),
+        ]
+        .to_vec();
+
+        let exchange_invoice = Invoice::new(
+            exchange_npub,
+            client_npub,
+            Utc::now(),
+            DueDate::OnReceipt,
+            [PaymentMethod::Bitcoin {
+                percent: Decimal::from(100),
+                address: exchange_btc_address,
+                source: ExchangeRateSource::Fixed(exchange_rate),
+            }]
+            .to_vec(),
+            DeliveryMethod::Bank(client_bank),
+            items,
+        );
+        dbg!(exchange_invoice);
+    }
 }

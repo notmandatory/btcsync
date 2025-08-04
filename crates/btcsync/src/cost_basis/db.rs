@@ -22,6 +22,7 @@ const BTC_BUY_REF_TABLE: TableDefinition<String, BtcBuyId> =
 
 const BTC_SELL_ID_TABLE: TableDefinition<BtcSellId, BtcSell> =
     TableDefinition::new("btc_sell_id_table");
+
 const BTC_SELL_REF_TABLE: TableDefinition<String, BtcSellId> =
     TableDefinition::new("btc_sell_ref_table");
 
@@ -126,12 +127,12 @@ impl CostBasisDb {
     }
 
     /// Create new BTC buy lot.
-    pub fn new_btc_buy(&self, btc_buy: BtcBuy) -> (BtcBuyId, BtcBuy) {
+    pub fn insert_btc_buy(&self, btc_buy: &BtcBuy) {
         let write_tx = self
             .0
             .begin_write()
             .expect("failed to begin write transaction");
-        let new_id = {
+        {
             let mut btc_buy_id_table = write_tx
                 .open_table(BTC_BUY_ID_TABLE)
                 .expect("failed to open btc buy id table for write");
@@ -140,48 +141,36 @@ impl CostBasisDb {
                 .open_table(BTC_BUY_REF_TABLE)
                 .expect("failed to open btc buy ref table for write");
 
-            // get next id
-            let new_id = btc_buy_id_table
-                .last()
-                .expect("failed to get last btc buy")
-                .map(|(id_ag, _)| id_ag.value() + 1)
-                .unwrap_or_default();
-            assert!(
-                btc_buy_id_table
-                    .insert(new_id, &btc_buy)
-                    .expect("failed to insert btc buy")
-                    .is_none(),
-                "new btc buy with id already exists"
-            );
+            btc_buy_id_table
+                .insert(&btc_buy.id, btc_buy)
+                .expect("failed to insert btc buy");
 
             assert!(
                 btc_buy_ref_table
-                    .insert(&btc_buy.reference, &new_id)
+                    .insert(&btc_buy.reference, &btc_buy.id)
                     .expect("failed to insert new btc buy ref")
                     .is_none(),
                 "new btc buy ref already exists"
             );
-            new_id
         };
         write_tx
             .commit()
             .expect("failed to commit write transaction");
-        (new_id, btc_buy)
     }
 
     /// Update existing BTC buy lot. Returns original BTC buy lot.
-    pub fn update_btc_buy(&self, id: BtcBuyId, btc_buy: BtcBuy) -> (BtcBuyId, BtcBuy) {
+    pub fn update_btc_buy(&self, btc_buy: &BtcBuy) {
         let write_tx = self
             .0
             .begin_write()
             .expect("failed to begin write transaction");
-        let orig = {
+        {
             let mut btc_buy_id_table = write_tx
                 .open_table(BTC_BUY_ID_TABLE)
                 .expect("failed to open btc buy id table for write");
 
             let orig_btc_buy = btc_buy_id_table
-                .insert(id, &btc_buy)
+                .insert(&btc_buy.id, btc_buy)
                 .expect("failed to insert updated btc buy")
                 .expect("original btc buy didn't exist")
                 .value();
@@ -197,16 +186,14 @@ impl CostBasisDb {
                     .expect("original btc buy ref didn't exist");
                 assert!(
                     btc_buy_ref_table
-                        .insert(btc_buy.reference, id)
+                        .insert(&btc_buy.reference, &btc_buy.id)
                         .expect("failed to insert updated btc buy ref")
                         .is_none(),
                     "update btc buy ref already exists"
                 );
             }
-            (id, orig_btc_buy)
         };
         write_tx.commit().expect("failed to commit write");
-        orig
     }
 
     pub fn get_btc_buy_with_ref(&self, reference: impl Into<String>) -> Option<BtcBuyId> {
@@ -225,12 +212,12 @@ impl CostBasisDb {
     }
 
     /// Create new BTC sell lot.
-    pub fn new_btc_sell(&self, btc_sell: BtcSell) -> (BtcSellId, BtcSell) {
+    pub fn insert_btc_sell(&self, btc_sell: &BtcSell) {
         let write_tx = self
             .0
             .begin_write()
             .expect("failed to begin write transaction");
-        let new_id = {
+        {
             let mut btc_sell_id_table = write_tx
                 .open_table(BTC_SELL_ID_TABLE)
                 .expect("failed to open btc sell id table for write");
@@ -239,49 +226,36 @@ impl CostBasisDb {
                 .open_table(BTC_SELL_REF_TABLE)
                 .expect("failed to open btc sell ref table for write");
 
-            // get next id
-            let new_id = btc_sell_id_table
-                .last()
-                .expect("failed to get last btc sell")
-                .map(|(id_ag, _)| id_ag.value() + 1)
-                .unwrap_or_default();
-            dbg!(&new_id);
-            assert!(
-                btc_sell_id_table
-                    .insert(new_id, &btc_sell)
-                    .expect("failed to insert btc sell")
-                    .is_none(),
-                "new btc sell with id already exists"
-            );
+            btc_sell_id_table
+                .insert(&btc_sell.id, btc_sell)
+                .expect("failed to insert btc sell");
 
             assert!(
                 btc_sell_ref_table
-                    .insert(&btc_sell.reference, &new_id)
+                    .insert(&btc_sell.reference, &btc_sell.id)
                     .expect("failed to insert new btc sell ref")
                     .is_none(),
                 "new btc sell ref already exists"
             );
-            new_id
         };
         write_tx
             .commit()
             .expect("failed to commit write transaction");
-        (new_id, btc_sell)
     }
 
     /// Update existing BTC sell lot. Returns original BTC sell lot.
-    pub fn update_btc_sell(&self, id: BtcSellId, btc_sell: BtcSell) -> (BtcSellId, BtcSell) {
+    pub fn update_btc_sell(&self, btc_sell: BtcSell) {
         let write_tx = self
             .0
             .begin_write()
             .expect("failed to begin write transaction");
-        let orig = {
+        {
             let mut btc_sell_id_table = write_tx
                 .open_table(BTC_SELL_ID_TABLE)
                 .expect("failed to open btc sell id table for write");
 
             let orig_btc_sell = btc_sell_id_table
-                .insert(id, &btc_sell)
+                .insert(&btc_sell.id, &btc_sell)
                 .expect("failed to insert updated btc sell")
                 .expect("original btc sell didn't exist")
                 .value();
@@ -297,18 +271,16 @@ impl CostBasisDb {
                     .expect("original btc sell ref didn't exist");
                 assert!(
                     btc_sell_ref_table
-                        .insert(btc_sell.reference, id)
+                        .insert(&btc_sell.reference, &btc_sell.id)
                         .expect("failed to insert updated btc sell ref")
                         .is_none(),
                     "update btc sell ref already exists"
                 );
             }
-            (id, orig_btc_sell)
         };
         write_tx
             .commit()
             .expect("failed to commit write transaction");
-        orig
     }
 
     pub fn get_btc_sell_with_ref(&self, reference: impl Into<String>) -> Option<BtcSellId> {
@@ -388,7 +360,7 @@ impl CostBasisDb {
 mod test {
     use super::*;
     use crate::cost_basis::test::test_btc_buys;
-    use crate::cost_basis::types::{CostBasis, CurrencyCode, ExchangeRate, ExchangeRateSource};
+    use crate::cost_basis::types::{BtcExchangeRate, CostBasis, CurrencyCode, ExchangeRateSource};
     use tempfile::NamedTempFile;
 
     #[test]
@@ -400,8 +372,8 @@ mod test {
         let db = Database::create(temp_db_file).expect("failed to create database");
         let cost_basis_db = CostBasisDb::new(Arc::new(db));
         let test_btc_buys = test_btc_buys();
-        test_btc_buys.iter().for_each(|(_btc_buy_id, btc_buy)| {
-            cost_basis_db.new_btc_buy(btc_buy.clone());
+        test_btc_buys.iter().for_each(|btc_buy| {
+            cost_basis_db.insert_btc_buy(&btc_buy);
             let btc_buy_ref = cost_basis_db.get_btc_buy_with_ref(&btc_buy.reference);
             assert!(btc_buy_ref.is_some());
         });
@@ -422,26 +394,16 @@ mod test {
         let btc_sell = BtcSell::new(
             Utc::now(),
             Amount::from_btc(1.25).unwrap(),
-            ExchangeRate::new(
-                CurrencyCode::Usd,
-                Decimal::from(80_000),
-                ExchangeRateSource::CoindeskDayOpen,
-            ),
+            BtcExchangeRate::new(CurrencyCode::Usd, Decimal::from(80_000)),
+            ExchangeRateSource::CoindeskDayOpen,
             CostBasis::Average {
                 from: Utc::now(),
                 to: Utc::now(),
-                exchange_rate: ExchangeRate::new(
-                    CurrencyCode::Usd,
-                    Decimal::from(60_000),
-                    ExchangeRateSource::CoindeskDayOpen,
-                ),
+                exchange_rate: BtcExchangeRate::new(CurrencyCode::Usd, Decimal::from(60_000)),
             },
             "Test Sell".into(),
         );
-        let (_btc_sell_id, btc_sell) = {
-            let (btc_sell_id, btc_sell) = cost_basis_db.new_btc_sell(btc_sell);
-            (btc_sell_id, btc_sell)
-        };
+        cost_basis_db.insert_btc_sell(&btc_sell);
         let btc_sell_ref = cost_basis_db.get_btc_sell_with_ref(&btc_sell.reference);
         assert!(btc_sell_ref.is_some());
         let btc_sell_missing_ref = cost_basis_db.get_btc_sell_with_ref("missing ref");

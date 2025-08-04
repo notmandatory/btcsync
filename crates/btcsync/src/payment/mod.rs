@@ -5,21 +5,23 @@ pub mod cli;
 mod db;
 pub mod types;
 
+use crate::bitcoin::TxStatus;
 use crate::config::Config;
 use crate::contact::ContactService;
 use crate::cost_basis::{CostBasisService, types::ExchangeRateSource};
 use crate::invoice::InvoiceService;
 use crate::invoice::types::{Invoice, InvoiceId, PaymentMethod};
 use crate::payment::db::BtcPaymentDb;
-use crate::payment::types::BtcPayment;
+use crate::payment::types::{BtcPayment, BtcPaymentStatus};
 use bdk_redb::Store;
-use bdk_wallet::PersistedWallet;
-use bdk_wallet::bitcoin::{Amount, FeeRate};
+use bdk_wallet::bitcoin::{Address, Amount, FeeRate, Txid};
+use bdk_wallet::{PersistedWallet, TxDetails};
 use chrono::Utc;
 use nostr_sdk::PublicKey;
 use redb::Database;
 use rust_decimal::Decimal;
 use rust_decimal::prelude::ToPrimitive;
+use std::ops::Deref;
 use std::sync::Arc;
 
 pub(super) struct BtcPaymentService {
@@ -39,7 +41,7 @@ impl BtcPaymentService {
         }
     }
 
-    pub fn new_batch(
+    pub fn new_payment(
         &self,
         config: &Config,
         wallet: &mut PersistedWallet<Store>,
@@ -77,6 +79,9 @@ impl BtcPaymentService {
                                 ExchangeRateSource::CoindeskSpot => {
                                     todo!()
                                 }
+                                ExchangeRateSource::Fixed(_) => {
+                                    todo!()
+                                }
                                 ExchangeRateSource::Custom(_) => {
                                     todo!()
                                 }
@@ -111,11 +116,85 @@ impl BtcPaymentService {
         payment
     }
 
+    pub fn add_payment_from_tx(
+        &self,
+        config: &Config,
+        wallet_name: String,
+        tx_status: &TxStatus,
+        tx_details: &TxDetails,
+    ) -> Option<BtcPayment> {
+        let (status, date_time) = match tx_status {
+            TxStatus::Unconfirmed { date_time } => (BtcPaymentStatus::Unconfirmed, date_time),
+            TxStatus::Confirming { date_time, .. } => (BtcPaymentStatus::Confirming, date_time),
+            TxStatus::Confirmed { date_time, .. } => (BtcPaymentStatus::Confirmed, date_time),
+        };
+        let mut new_payment = BtcPayment::new(wallet_name, date_time.clone(), Vec::new());
+        new_payment.set_btc_tx(tx_details.tx.deref().clone());
+        new_payment.set_status(status);
+
+        // check if invoices exists for wallet output addresses
+        let found_invoices = tx_details
+            .tx
+            .output
+            .iter()
+            .filter_map(|output| {
+                let address = Address::from_script(&output.script_pubkey, config.network())
+                    .expect("failed to get script address");
+                self.invoice_service.get_invoice_by_address(&address)
+            })
+            .collect::<Vec<_>>();
+        dbg!(&found_invoices);
+        found_invoices.iter().for_each(|invoice| {
+            if let Some(mut payment) =
+                self.get_payment_by_invoice(invoice.seller_npub(), invoice.id())
+            {
+                dbg!(&payment);
+                // verify payment tx id matches
+                if let Some(btc_tx) = payment.btc_tx() {
+                    assert_eq!(btc_tx.compute_txid(), tx_details.txid);
+                }
+                // otherwise add txid to payment
+                else {
+                    payment.set_btc_tx((*tx_details.tx).clone());
+                }
+                // update payment status
+                let payment_status = match tx_status {
+                    TxStatus::Unconfirmed { .. } => BtcPaymentStatus::Unconfirmed,
+                    TxStatus::Confirming { .. } => BtcPaymentStatus::Confirming,
+                    TxStatus::Confirmed { .. } => BtcPaymentStatus::Confirmed,
+                };
+                payment.set_status(payment_status);
+                // verify invoice is in payment
+                if !payment
+                    .invoice_ids()
+                    .contains(&(invoice.seller_npub(), invoice.id()))
+                {
+                    dbg!(&(invoice.seller_npub(), invoice.id()));
+                    // add missing invoice id
+                    payment.add_invoice_id(invoice.seller_npub(), invoice.id());
+                }
+                self.insert_payment(&payment);
+            } else {
+                // create new payment
+            }
+        });
+
+        Some(new_payment)
+    }
+
+    pub fn insert_payment(&self, payment: &BtcPayment) {
+        self.db.insert_btc_payment(payment)
+    }
+
     pub fn get_payments(&self) -> Vec<BtcPayment> {
         self.db.get_payments()
     }
 
-    pub fn get_payment_for_invoice(
+    pub fn get_payment_by_txid(&self, txid: &Txid) -> Option<BtcPayment> {
+        self.db.get_btc_payment_by_txid(txid)
+    }
+
+    pub fn get_payment_by_invoice(
         &self,
         seller_npub: PublicKey,
         invoice_id: InvoiceId,

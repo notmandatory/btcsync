@@ -217,33 +217,9 @@ impl PartialOrd for Account {
     }
 }
 
-// impl Ord for Account {
-//     fn cmp(&self, other: &Self) -> Ordering {
-//         // First compare by account type
-//         match self.account_type.cmp(&other.account_type) {
-//             // If account types are equal, compare by number
-//             Ordering::Equal => self.number.cmp(&other.number),
-//             // Otherwise compare by account type
-//             ordering => ordering,
-//         }
-//     }
-// }
-
-// impl PartialOrd for Account {
-//     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-//         // First compare by account type
-//         match self.account_type.partial_cmp(&other.account_type) {
-//             // If account types are equal, compare by number
-//             Some(Ordering::Equal) => self.number.partial_cmp(&other.number),
-//             // Otherwise compare by account type
-//             ordering => ordering,
-//         }
-//     }
-// }
-
 ulid_id!(AccountEntryId);
 
-/// General ledger account entry.
+/// Account journal entry.
 #[derive(Serialize, Deserialize, RedbSerdeValue, Debug, Clone, Eq, PartialEq)]
 pub struct AccountEntry {
     id: AccountEntryId,
@@ -320,6 +296,8 @@ pub enum SourceModule {
 //     /// A list of balanced entries for this transaction.
 //     fn entries(&self) -> Vec<Entry>;
 // }
+
+// TODO ManualAdjustment ? JournalEntry? LedgerEntry?
 
 #[cfg(test)]
 pub mod test {

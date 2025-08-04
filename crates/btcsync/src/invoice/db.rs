@@ -207,8 +207,9 @@ impl InvoiceDb {
 mod test {
     use super::*;
     use crate::catalog::types::CatalogItem;
+    use crate::contact::types::ContactPurpose;
     use crate::cost_basis::types::ExchangeRateSource::CoindeskDayOpen;
-    use crate::invoice::types::{DueDate, InvoiceItem, PaymentMethod};
+    use crate::invoice::types::{DeliveryMethod, DueDate, InvoiceItem, PaymentMethod};
     use bdk_wallet::bitcoin::Address;
     use chrono::Utc;
     use nostr_sdk::Keys;
@@ -235,6 +236,10 @@ mod test {
             address: address.clone(),
             source: CoindeskDayOpen,
         }];
+        // TODO put real value here
+        let delivery_method =
+            DeliveryMethod::Address(ContactPurpose::Shipping, "address".to_owned());
+
         let catalog_item = CatalogItem::new(
             seller_keys.public_key,
             "TEST-ITEM-01",
@@ -250,6 +255,7 @@ mod test {
             Utc::now(),
             DueDate::NetDays(10),
             payment_methods.into(),
+            delivery_method,
             items.into(),
         );
         invoice_db.insert_invoice(&new_invoice);
@@ -275,6 +281,10 @@ mod test {
                 .assume_checked(),
             source: CoindeskDayOpen,
         }];
+        // TODO put real value here
+        let delivery_method =
+            DeliveryMethod::Address(ContactPurpose::Shipping, "address".to_owned());
+
         let catalog_item = CatalogItem::new(
             seller_keys.public_key,
             "TEST-ITEM-01",
@@ -290,6 +300,7 @@ mod test {
             Utc::now(),
             DueDate::NetDays(10),
             payment_methods.into(),
+            delivery_method,
             items.into(),
         );
         invoice_db.insert_invoice(&new_invoice);
@@ -325,6 +336,10 @@ mod test {
                 .assume_checked(),
             source: CoindeskDayOpen,
         }];
+        // TODO put real value here
+        let delivery_method =
+            DeliveryMethod::Address(ContactPurpose::Shipping, "address".to_owned());
+
         let catalog_item = CatalogItem::new(
             seller_npub.public_key,
             "TEST-ITEM-01",
@@ -340,6 +355,7 @@ mod test {
             Utc::now(),
             DueDate::NetDays(10),
             payment_methods.into(),
+            delivery_method,
             items.into(),
         );
         invoice_db.insert_invoice(&new_invoice);

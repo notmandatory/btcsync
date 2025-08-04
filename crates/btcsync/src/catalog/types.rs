@@ -23,7 +23,7 @@ pub struct CatalogItem {
     number: String,
     /// Units
     units: String,
-    /// Unit price
+    /// Default unit price in base system currency
     unit_price: Decimal,
     /// Description
     description: String,

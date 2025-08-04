@@ -23,8 +23,8 @@ const BTC_PAYMENT_INVOICE_TABLE: TableDefinition<(NPubBytes, InvoiceId), BtcPaym
     TableDefinition::new("btc_payment_invoice_table");
 
 // account entry id -> payment id
-const ACCOUNT_ENTRY_PAYMENT_TABLE: TableDefinition<AccountEntryId, BtcPaymentId> =
-    TableDefinition::new("account_entry_payment_table");
+const ACCOUNT_ENTRY_BTC_PAYMENT_TABLE: TableDefinition<AccountEntryId, BtcPaymentId> =
+    TableDefinition::new("account_entry_btc_payment_table");
 
 pub(super) struct BtcPaymentDb(Arc<Database>);
 
@@ -70,15 +70,22 @@ impl BtcPaymentDb {
                 .expect("failed to open payment tx table");
             // remove original found tx ids and ap invoices
             if let Some(found) = &found {
-                let found_txid = found
-                    .psbt()
-                    .expect("psbt is missing")
-                    .unsigned_tx
-                    .compute_txid();
+                let found_psbt_txid = found.psbt().map(|psbt| psbt.unsigned_tx.compute_txid());
+                let found_tx_txid = found.btc_tx().map(|tx| tx.compute_txid());
+                let found_txid = match (found_psbt_txid, found_tx_txid) {
+                    (Some(psbt_txid), Some(txid)) => {
+                        assert_eq!(psbt_txid, txid);
+                        Some(txid)
+                    }
+                    (None, Some(txid)) => Some(txid),
+                    (Some(psbt_txid), None) => Some(psbt_txid),
+                    (None, None) => None,
+                }
+                .expect("No Txid found");
                 payment_tx_table
                     .remove(&found_txid.to_string())
                     .expect("failed to remove txid");
-                let found_invoice_ids = found.ap_invoice_ids();
+                let found_invoice_ids = found.invoice_ids();
                 found_invoice_ids
                     .iter()
                     .for_each(|(seller_id, invoice_id)| {
@@ -88,26 +95,31 @@ impl BtcPaymentDb {
                     })
             }
             // re-insert associated btc tx id for payment psbt
+            let new_psbt_txid = btc_payment
+                .psbt()
+                .map(|psbt| psbt.unsigned_tx.compute_txid());
+            let new_tx_txid = btc_payment.btc_tx().map(|tx| tx.compute_txid());
+            let new_txid = match (new_psbt_txid, new_tx_txid) {
+                (Some(psbt_txid), Some(txid)) => {
+                    assert_eq!(psbt_txid, txid);
+                    Some(txid)
+                }
+                (None, Some(txid)) => Some(txid),
+                (Some(psbt_txid), None) => Some(psbt_txid),
+                (None, None) => None,
+            }
+            .expect("No new Txid found");
             payment_tx_table
-                .insert(
-                    &btc_payment
-                        .psbt()
-                        .expect("psbt is missing")
-                        .unsigned_tx
-                        .compute_txid()
-                        .to_string(),
-                    btc_payment_id,
-                )
+                .insert(new_txid.to_string(), btc_payment_id)
                 .expect("failed to insert btc payment txid");
             btc_payment
-                .ap_invoice_ids()
+                .invoice_ids()
                 .iter()
                 .for_each(|&(npub, invoice_id)| {
                     payment_invoice_table
                         .insert(&(npub.to_bytes(), invoice_id), btc_payment_id)
                         .expect("failed to insert invoice id");
                 });
-            btc_payment_id
         };
         write_tx
             .commit()
@@ -138,7 +150,7 @@ impl BtcPaymentDb {
             .expect("failed to open btc payment id table");
         let btc_payment_tx_table = read_tx
             .open_table(BTC_PAYMENT_TX_TABLE)
-            .expect("failed to open btc_payment ap invoice table");
+            .expect("failed to open btc_payment txid table");
         let btc_payment_id = btc_payment_tx_table
             .get(&txid.to_string())
             .expect("failed to get btc payment number by txid")
