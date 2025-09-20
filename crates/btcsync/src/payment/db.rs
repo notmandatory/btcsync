@@ -14,6 +14,7 @@ use std::sync::Arc;
 const BTC_PAYMENT_ID_TABLE: TableDefinition<BtcPaymentId, BtcPayment> =
     TableDefinition::new("btc_payment_id_table");
 
+// TODO Txid should be used here instead of String
 // ap invoice btc txid -> btc payment number
 const BTC_PAYMENT_TX_TABLE: TableDefinition<String, BtcPaymentId> =
     TableDefinition::new("btc_payment_tx_table");

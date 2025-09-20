@@ -3,7 +3,7 @@
 
 use crate::account::cli::AccountSubCommand;
 use crate::catalog::cli::CatalogSubCommand;
-use crate::config::{BankConfig, Config};
+use crate::config::BankConfig;
 use crate::contact::cli::ContactSubCommand;
 use crate::invoice::cli::InvoiceSubCommand;
 use crate::payment::cli::PaymentSubCommand;
@@ -99,7 +99,7 @@ pub fn password_input(prompt: &str) -> String {
         .expect("invalid input string")
 }
 
-pub fn string_select_input(prompt: &str, items: &[String]) -> String {
+pub fn string_select_input<T: ToString + Clone>(prompt: &str, items: &[T]) -> T {
     let selected = Select::with_theme(&ColorfulTheme::default())
         .with_prompt(prompt)
         .items(items)
@@ -155,18 +155,10 @@ pub fn datetime_input(prompt: &str) -> DateTime<Utc> {
         .to_utc()
 }
 
-pub fn bank_input(config: &Config) -> BankConfig {
-    let bank_names = config
-        .banks()
-        .keys()
-        .map(|k| k.to_string())
-        .collect::<Vec<String>>();
+pub fn bank_input(banks: &HashMap<String, BankConfig>) -> BankConfig {
+    let bank_names = banks.keys().map(|k| k.to_string()).collect::<Vec<String>>();
     let bank_name = string_select_input("Bank Name", &bank_names);
-    config
-        .banks()
-        .get(&bank_name)
-        .expect("invalid bank name")
-        .clone()
+    banks.get(&bank_name).expect("invalid bank name").clone()
 }
 
 pub fn wallet_address_input(

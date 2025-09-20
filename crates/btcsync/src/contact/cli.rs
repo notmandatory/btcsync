@@ -3,7 +3,7 @@
 
 use crate::cli::{password_input, string_input};
 use crate::config::Config;
-use crate::contact::types::{Contact, ContactName};
+use crate::contact::types::{Contact, ContactName, ContactPurpose};
 use clap::Subcommand;
 use dialoguer::Select;
 use dialoguer::theme::ColorfulTheme;
@@ -70,4 +70,20 @@ pub fn new_contact_input() -> Contact {
     let npub = PublicKey::parse(&npub).expect("invalid npub");
     let display_name = string_input("Display Name", "");
     Contact::new(npub, Some(display_name))
+}
+
+pub fn address_input(
+    prompt: &str,
+    addresses: &[(ContactPurpose, String)],
+) -> (ContactPurpose, String) {
+    let selections = addresses
+        .iter()
+        .map(|a| format!("{:?}", a.0))
+        .collect::<Vec<_>>();
+    let selection = Select::with_theme(&ColorfulTheme::default())
+        .with_prompt(prompt)
+        .items(&selections[..])
+        .interact()
+        .unwrap();
+    addresses[selection].clone()
 }

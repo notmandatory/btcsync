@@ -217,11 +217,11 @@ pub enum PaymentMethod {
 pub enum DeliveryMethod {
     /// A physical address for shipping goods to.
     Address(ContactPurpose, String),
+    /// Delivering Fiat as part of a currency exchange.
+    Bank(BankConfig),
     /// Delivering Bitcoin as part of a currency exchange.
     #[serde(deserialize_with = "assume_checked")]
     Bitcoin(Address),
-    /// Delivering Fiat as part of a currency exchange.
-    Bank(BankConfig),
     /// For remote online services.
     Internet,
     /// Anything else.

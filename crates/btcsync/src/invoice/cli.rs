@@ -3,7 +3,9 @@
 
 use crate::catalog::cli::catalog_item_input;
 use crate::catalog::types::CatalogItem;
-use crate::cli::{datetime_input, decimal_input, string_input, u32_input};
+use crate::cli::{
+    bank_input, datetime_input, decimal_input, string_input, string_select_input, u32_input,
+};
 use crate::config::BankConfig;
 use crate::contact::ContactService;
 use crate::contact::cli::contact_input;
@@ -18,6 +20,8 @@ use dialoguer::theme::ColorfulTheme;
 use dialoguer::{Confirm, MultiSelect, Select};
 use rust_decimal::Decimal;
 use rust_decimal::prelude::FromPrimitive;
+use std::collections::HashMap;
+use std::str::FromStr;
 
 /// Invoice sub-commands.
 #[derive(Debug, Subcommand, Clone, PartialEq)]
@@ -38,15 +42,14 @@ pub enum InvoiceSubCommand {
     Post,
 }
 
-pub fn ap_invoice_input<AF, BF>(
+pub fn ap_invoice_input<AF>(
     identities: &[Contact],
     contacts: &[Contact],
     catalog_items: Vec<CatalogItem>,
-    bank_config_fn: BF,
+    banks: &HashMap<String, BankConfig>,
     new_address_fn: AF,
 ) -> Invoice
 where
-    BF: Fn() -> BankConfig,
     AF: FnMut() -> Address,
 {
     let seller = contact_input("Seller", identities);
@@ -69,9 +72,9 @@ where
         }
     }
 
-    let payment_methods = payment_methods_input("Payment Methods", new_address_fn, bank_config_fn);
-    // TODO put real value here
-    let delivery_method = DeliveryMethod::Address(ContactPurpose::Shipping, "address".to_owned());
+    let payment_methods = payment_methods_input("Payment Methods", banks, new_address_fn);
+
+    let delivery_method = delivery_method_input(&buyer);
     let mut invoice = Invoice::new(
         seller.npub(),
         buyer.npub(),
@@ -84,6 +87,52 @@ where
     ap_invoice_po_input(&mut invoice);
     ap_invoice_memo_input(&mut invoice);
     invoice
+}
+
+pub fn delivery_method_input(buyer: &Contact) -> DeliveryMethod {
+    let method_names = ["Address", "Bank", "Bitcoin", "Internet", "Other"];
+    let method = string_select_input("Delivery method", &method_names);
+    match method {
+        "Address" => {
+            let (contact_purpose, address) = address_input("", buyer.addresses());
+            DeliveryMethod::Address(contact_purpose, address)
+        }
+        "Bank" => {
+            // DeliveryMethod::Bank()
+            todo!()
+        }
+        "Bitcoin" => {
+            let bitcoin_address = string_input("Bitcoin address", "");
+            // TODO check address network
+            let address = Address::from_str(&bitcoin_address)
+                .expect("invalid bitcoin address")
+                .assume_checked();
+            DeliveryMethod::Bitcoin(address)
+        }
+        "Internet" => DeliveryMethod::Internet,
+        "Other" => {
+            let method = string_input("Delivery method", "");
+            DeliveryMethod::Other(method)
+        }
+        _ => panic!("Invalid method: {method}"),
+    }
+}
+
+pub fn address_input(
+    prompt: &str,
+    addresses: &Vec<(ContactPurpose, String)>,
+) -> (ContactPurpose, String) {
+    let items = addresses
+        .iter()
+        .map(|(cp, a)| format!("{:?}: {}", cp, a))
+        .collect::<Vec<String>>();
+    let item = Select::with_theme(&ColorfulTheme::default())
+        .with_prompt(prompt)
+        .items(&items)
+        .default(0)
+        .interact()
+        .expect("invalid input due date");
+    addresses[item].clone()
 }
 
 pub fn ap_invoice_po_input(invoice: &mut Invoice) {
@@ -107,25 +156,6 @@ pub fn ap_invoice_memo_input(invoice: &mut Invoice) {
         invoice.set_memo(memo);
     }
 }
-
-// struct InvoiceSummary((Invoice, String));
-// impl Display for InvoiceSummary {
-//     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-//         let date: DateTime<Utc> = self.0.0.id().datetime().into();
-//         let date = date.format("%Y-%m-%d").to_string();
-//         let date_part = &self.0.0.id().to_string()[..10];
-//         let id_part = &self.0.0.id().to_string()[10..];
-//         write!(
-//             f,
-//             "{} {}_{} to buyer: {} total: {}",
-//             date,
-//             date_part,
-//             id_part,
-//             self.0.1,
-//             self.0.0.total()
-//         )
-//     }
-// }
 
 pub fn select_invoices_input(
     invoices: Vec<Invoice>,
@@ -173,14 +203,13 @@ pub fn invoice_item_input(catalog_item: &CatalogItem) -> InvoiceItem {
     InvoiceItem::new(quantity, catalog_item)
 }
 
-pub fn payment_methods_input<AF, BF>(
+pub fn payment_methods_input<AF>(
     prompt: &str,
+    banks: &HashMap<String, BankConfig>,
     mut next_address_fn: AF,
-    bank_config_fn: BF,
 ) -> Vec<PaymentMethod>
 where
     AF: FnMut() -> Address,
-    BF: Fn() -> BankConfig,
 {
     let items = &["bitcoin", "bank wire"];
     let defaults = &[true, false];
@@ -206,7 +235,7 @@ where
     }
     if all_selected.contains(&1) {
         let percent = decimal_input("Wire Percent", percent_remaining, Some(percent_max));
-        let bank_config = bank_config_fn();
+        let bank_config = bank_input(banks);
         methods.push(PaymentMethod::Wire {
             percent,
             bank_config,

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use crate::account::types::AccountId;
+use crate::config::BankConfig;
 use nostr_sdk::{PublicKey, ToBech32};
 use redb_derive::RedbSerdeValue;
 use serde::{Deserialize, Serialize};
@@ -21,6 +22,8 @@ pub struct Contact {
     addresses: Vec<(ContactPurpose, String)>,
     /// App ids, eg. phone, email, signal, etc.
     app_ids: Vec<(ContactApp, ContactPurpose, String)>,
+    /// Bank Details
+    bank_details: Vec<BankConfig>,
 }
 
 #[derive(Serialize, Deserialize, Debug, PartialOrd, Ord, PartialEq, Eq, Clone)]
@@ -47,6 +50,7 @@ impl Contact {
             relays: vec![],
             addresses: vec![],
             app_ids: vec![],
+            bank_details: vec![],
         }
     }
 
@@ -88,6 +92,22 @@ impl Contact {
 
     pub fn remove_relays(&mut self, relays: Vec<String>) {
         self.relays.retain(|r| !relays.contains(r));
+    }
+
+    pub fn add_addresses(&mut self, addresses: Vec<(ContactPurpose, String)>) {
+        self.addresses.extend(addresses)
+    }
+
+    pub fn addresses(&self) -> &Vec<(ContactPurpose, String)> {
+        &self.addresses
+    }
+
+    pub fn add_bank_details(&mut self, details: Vec<BankConfig>) {
+        self.bank_details.extend(details);
+    }
+
+    pub fn bank_details(&self) -> &Vec<BankConfig> {
+        &self.bank_details
     }
 }
 

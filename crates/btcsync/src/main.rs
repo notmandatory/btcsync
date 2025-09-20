@@ -12,8 +12,8 @@ use crate::catalog::CatalogService;
 use crate::catalog::cli::{CatalogSubCommand, catalog_item_input};
 use crate::catalog::types::CatalogItem;
 use crate::cli::{
-    CliOpts, CliSubCommand, WalletSubCommand, bank_input, decimal_input, password_input,
-    string_input, u32_input, wallet_address_input, wallet_name_input,
+    CliOpts, CliSubCommand, WalletSubCommand, decimal_input, password_input, string_input,
+    u32_input, wallet_address_input, wallet_name_input,
 };
 use crate::config::Config;
 use crate::contact::ContactService;
@@ -116,7 +116,7 @@ async fn main() {
     // find my identities
     let ids = contact_service.get_identities();
     let id = if ids.is_empty() {
-        let (keys, password, contact) = new_identity_input(&config);
+        let (keys, password, mut contact) = new_identity_input(&config);
         println!(
             "{}: {}",
             contact.name(),
@@ -130,6 +130,12 @@ async fn main() {
             .interact()
             .unwrap()
         {
+            let banks = config
+                .banks()
+                .iter()
+                .map(|(_name, bank)| bank.clone())
+                .collect::<Vec<_>>();
+            contact.add_bank_details(banks);
             contact_service.insert_identity(keys.secret_key(), &password, &contact);
             contact
         } else {
@@ -400,13 +406,13 @@ async fn main() {
                 let identities = contact_service.get_identities();
                 let contacts = contact_service.get_contacts();
                 let catalog_items = catalog_service.get_items(&id.npub());
-                let bank_config_fn = || bank_input(&config);
+
                 let new_address_fn = || wallet_address_input(&mut wallets, db.clone());
                 let invoice = ap_invoice_input(
                     &identities,
                     &contacts,
                     catalog_items,
-                    bank_config_fn,
+                    config.banks(),
                     new_address_fn,
                 );
                 invoice_service.insert_invoice(&invoice)

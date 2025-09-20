@@ -17,12 +17,14 @@ const DAY_OPEN_TABLE: TableDefinition<i64, [u8; 16]> = TableDefinition::new("day
 const BTC_BUY_ID_TABLE: TableDefinition<BtcBuyId, BtcBuy> =
     TableDefinition::new("btc_buy_id_table");
 
+// TODO Txid should be used here instead of String
 const BTC_BUY_REF_TABLE: TableDefinition<String, BtcBuyId> =
     TableDefinition::new("btc_buy_ref_table");
 
 const BTC_SELL_ID_TABLE: TableDefinition<BtcSellId, BtcSell> =
     TableDefinition::new("btc_sell_id_table");
 
+// TODO Txid should be used here instead of String
 const BTC_SELL_REF_TABLE: TableDefinition<String, BtcSellId> =
     TableDefinition::new("btc_sell_ref_table");
 

@@ -132,6 +132,7 @@ pub struct BtcBuy {
     pub source: ExchangeRateSource,
     /// Remaining Amount of BTC not yet sold
     pub remaining_btc: Amount,
+    // TODO Txid should be used here instead of String
     /// Unique reference, e.g. Txid
     pub reference: String,
 }
@@ -183,6 +184,7 @@ pub struct BtcSell {
     pub source: ExchangeRateSource,
     /// BtcBuy cost basis details
     pub cost_basis: CostBasis,
+    // TODO Txid should be used here instead of String
     /// Unique reference, e.g. Txid
     pub reference: String,
 }
